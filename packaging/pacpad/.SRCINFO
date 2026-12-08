@@ -1,0 +1,18 @@
+pkgbase = pacpad
+	pkgdesc = A terminal app manager for Arch: browse, search and manage packages, web apps and TUI launchers
+	pkgver = 0.1.0
+	pkgrel = 1
+	url = https://github.com/ric-v/pacpad
+	arch = x86_64
+	arch = aarch64
+	license = Apache-2.0
+	makedepends = cargo
+	depends = gcc-libs
+	depends = glibc
+	depends = pacman
+	optdepends = yay: install and update AUR packages
+	optdepends = paru: install and update AUR packages
+	source = pacpad-0.1.0.tar.gz::https://github.com/ric-v/pacpad/archive/refs/tags/v0.1.0.tar.gz
+	sha256sums = SKIP
+
+pkgname = pacpad

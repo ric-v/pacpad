@@ -1,0 +1,54 @@
+name: Release
+
+# Pushing a v* tag (e.g. v0.1.0) builds an x86_64 Linux binary and
+# attaches it, with its sha256, to a GitHub release for that tag.
+# packaging/pacpad-bin/PKGBUILD downloads exactly this tarball name.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  TARGET: x86_64-unknown-linux-gnu
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the tag matches Cargo.toml
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "tag $GITHUB_REF_NAME does not match Cargo.toml version $version" >&2
+            exit 1
+          fi
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - run: cargo test --locked --release
+      - run: cargo build --locked --release --target "$TARGET"
+
+      - name: Package
+        run: |
+          name="pacpad-${GITHUB_REF_NAME}-${TARGET}"
+          mkdir "$name"
+          cp "target/$TARGET/release/pacpad" LICENSE README.md "$name/"
+          tar czf "$name.tar.gz" "$name"
+          sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
+          echo "ASSET=$name.tar.gz" >> "$GITHUB_ENV"
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            "$ASSET" "$ASSET.sha256" \
+            --title "$GITHUB_REF_NAME" \
+            --generate-notes

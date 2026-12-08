@@ -1,0 +1,30 @@
+# Maintainer: Richie Varghese
+#
+# Repackages the prebuilt x86_64 binary attached to a GitHub release by
+# .github/workflows/release.yml. After a release, bump pkgver, reset
+# pkgrel=1, run `updpkgsums` (the release also carries a .sha256 file
+# to check against), then `makepkg --printsrcinfo > .SRCINFO`.
+
+pkgname=pacpad-bin
+_pkgname=pacpad
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='A terminal app manager for Arch: browse, search and manage packages, web apps and TUI launchers (prebuilt)'
+arch=('x86_64')
+url='https://github.com/ric-v/pacpad'
+license=('Apache-2.0')
+depends=('gcc-libs' 'glibc' 'pacman')
+optdepends=('yay: install and update AUR packages'
+            'paru: install and update AUR packages')
+provides=("$_pkgname=$pkgver")
+conflicts=("$_pkgname")
+source_x86_64=("$_pkgname-$pkgver-x86_64.tar.gz::$url/releases/download/v$pkgver/$_pkgname-v$pkgver-x86_64-unknown-linux-gnu.tar.gz")
+# The v0.1.0 release doesn't exist yet; run `updpkgsums` once it does.
+sha256sums_x86_64=('SKIP')
+
+package() {
+  cd "$_pkgname-v$pkgver-x86_64-unknown-linux-gnu"
+  install -Dm755 pacpad "$pkgdir/usr/bin/pacpad"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+}
