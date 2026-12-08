@@ -14,6 +14,7 @@ pub mod index;
 pub mod local;
 pub mod search;
 pub mod sync;
+pub mod vercmp;
 
 // Re-exported public surface for the phases that consume this module
 // next (the TUI's app/state and the launcher code). Not everything
