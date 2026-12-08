@@ -41,6 +41,11 @@ pub struct Cli {
     /// changes nothing pacpad would need to undo.
     #[arg(long, global = true)]
     pub dry_run: bool,
+
+    /// Don't query the AUR from the Search tab (also `aur_search =
+    /// false` in config.toml).
+    #[arg(long, global = true)]
+    pub no_aur: bool,
 }
 
 #[derive(Subcommand)]
@@ -146,7 +151,7 @@ pub fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Some(Command::Search { query, all }) => run_search(&cli.pacman_conf, &query, all)?,
         Some(Command::Webapp { action }) => run_webapp_command(action, cli.dry_run)?,
         Some(Command::Tui { action }) => run_tui_command(action, cli.dry_run)?,
-        None => run_tui(&cli.pacman_conf, cli.dry_run)?,
+        None => run_tui(&cli.pacman_conf, cli.dry_run, cli.no_aur)?,
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -255,7 +260,7 @@ fn run_info(pacman_conf: &Path, package: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn run_tui(pacman_conf: &Path, dry_run: bool) -> anyhow::Result<()> {
+fn run_tui(pacman_conf: &Path, dry_run: bool, no_aur: bool) -> anyhow::Result<()> {
     let cfg = PacmanConfig::load(pacman_conf)?;
     let cache_path = cache_dir().join("index.bin");
     let index = alpm::load_cached(&cfg, &cache_path)?;
@@ -275,6 +280,15 @@ fn run_tui(pacman_conf: &Path, dry_run: bool) -> anyhow::Result<()> {
     let apps_dir = crate::xdg::applications_dir();
     state.apps.reload(&apps_dir);
 
+    // AUR search runs on its own thread; the loop below only ever
+    // hands it a query and polls for replies, never waits on it.
+    let aur_worker = (!no_aur && launcher_config.aur_search != Some(false)).then(|| {
+        crate::aur::worker::AurWorker::spawn(crate::aur::rpc::Cache::new(cache_dir().join("aur")))
+    });
+    if aur_worker.is_some() {
+        state.search.aur_status = app::state::AurStatus::Idle;
+    }
+
     let mut guard = TerminalGuard::enter()?;
 
     // The embedded pty for whatever package transaction is currently
@@ -290,6 +304,16 @@ fn run_tui(pacman_conf: &Path, dry_run: bool) -> anyhow::Result<()> {
         if let Some(session) = pty.as_mut() {
             session.poll_exit();
             state.running = Some(session.snapshot());
+        }
+
+        if let Some(worker) = &aur_worker {
+            while let Some(reply) = worker.try_recv() {
+                state.apply_aur_reply(reply);
+            }
+            if let Some(query) = state.aur_request_due() {
+                worker.request(query.clone());
+                state.mark_aur_requested(query);
+            }
         }
 
         guard

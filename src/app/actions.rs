@@ -385,10 +385,20 @@ fn open_modal_for(state: &mut AppState, action: txn::Action) {
 
     let target_entries = state.resolve(action.packages());
 
+    // A target in no repo -- installed-but-foreign, or an AUR search
+    // hit that isn't in the index at all -- can only come from a
+    // helper.
     let needs_aur = matches!(
         action,
         txn::Action::Install { .. } | txn::Action::Reinstall { .. }
-    ) && target_entries.iter().any(|e| e.repo().is_none());
+    ) && (target_entries.len() < action.packages().len()
+        || target_entries.iter().any(|e| e.repo().is_none()));
+    if needs_aur && state.aur_helper.is_none() {
+        state.set_last_result(
+            "error: AUR packages need an AUR helper (install yay or paru)".to_string(),
+        );
+        return;
+    }
     let use_helper = match &action {
         txn::Action::UpdateSystem => state.aur_helper.as_deref(),
         _ if needs_aur => state.aur_helper.as_deref(),
@@ -438,7 +448,7 @@ fn move_selection(state: &mut AppState, delta: i32) {
             state.installed.selected = clamp_move(state.installed.selected, delta, len);
         }
         Tab::Search => {
-            let len = state.search.results.len();
+            let len = state.search_len();
             state.search.selected = clamp_move(state.search.selected, delta, len);
         }
         Tab::Apps => {
@@ -461,10 +471,14 @@ fn clamp_move(current: usize, delta: i32, len: usize) -> usize {
 }
 
 fn toggle_select_current(state: &mut AppState) {
-    let Some(entry) = state.current_entry() else {
-        return;
+    let name = match (state.current_entry(), state.tab) {
+        (Some(entry), _) => entry.name.clone(),
+        (None, Tab::Search) => match state.current_aur() {
+            Some(p) => p.name.clone(),
+            None => return,
+        },
+        (None, _) => return,
     };
-    let name = entry.name.clone();
     let set = match state.tab {
         Tab::Installed => &mut state.installed.checked,
         Tab::Search => &mut state.search.checked,
@@ -818,6 +832,156 @@ pub(crate) mod tests {
         s.tab = Tab::Apps;
         apply(&mut s, Action::RequestRemove);
         assert!(s.modal.is_none());
+    }
+
+    // -- AUR search --------------------------------------------------
+
+    fn aur_reply(query: &str) -> crate::aur::worker::AurReply {
+        crate::aur::worker::AurReply {
+            query: query.to_string(),
+            result: Ok(crate::aur::rpc::parse_response(crate::aur::rpc::tests::SAMPLE).unwrap()),
+        }
+    }
+
+    /// The `updates` fixture (which has yay-bin installed as foreign)
+    /// with AUR lookups switched on, on the Search tab.
+    fn aur_state(helper: Option<&str>) -> AppState {
+        let mut s = updates_state();
+        s.aur_helper = helper.map(str::to_string);
+        s.tab = Tab::Search;
+        s.search.aur_status = crate::app::state::AurStatus::Idle;
+        s
+    }
+
+    fn type_query(s: &mut AppState, q: &str) {
+        for c in q.chars() {
+            apply(s, Action::SearchInsertChar(c));
+        }
+    }
+
+    #[test]
+    fn aur_requests_wait_for_the_debounce_and_a_long_enough_query() {
+        use crate::app::state::AUR_DEBOUNCE_TICKS;
+        let mut s = aur_state(None);
+        type_query(&mut s, "y");
+        s.tick += AUR_DEBOUNCE_TICKS;
+        assert_eq!(s.aur_request_due(), None, "one character is too short");
+
+        type_query(&mut s, "ay");
+        assert_eq!(s.aur_request_due(), None, "still typing");
+        s.tick += AUR_DEBOUNCE_TICKS;
+        assert_eq!(s.aur_request_due().as_deref(), Some("yay"));
+
+        s.mark_aur_requested("yay".to_string());
+        assert_eq!(s.aur_request_due(), None, "already in flight");
+    }
+
+    #[test]
+    fn aur_lookups_never_fire_when_off() {
+        let mut s = updates_state(); // AurStatus::Off, as every test state
+        s.tab = Tab::Search;
+        type_query(&mut s, "yay");
+        s.tick += 100;
+        assert_eq!(s.aur_request_due(), None);
+        s.search.aur_query = "yay".to_string();
+        s.apply_aur_reply(aur_reply("yay"));
+        assert!(s.search.aur_hits.is_empty());
+    }
+
+    #[test]
+    fn aur_hits_merge_under_repo_hits_without_duplicates() {
+        let mut s = aur_state(None);
+        type_query(&mut s, "yay");
+        s.mark_aur_requested("yay".to_string());
+        s.apply_aur_reply(aur_reply("yay"));
+
+        let names: Vec<&str> = s.search.aur_hits.iter().map(|p| p.name.as_str()).collect();
+        // yay-bin is already installed (foreign), so it's listed once,
+        // above, from the local db. Exact match first, then by
+        // popularity.
+        assert_eq!(names, vec!["yay", "yay-git", "yay-git-orphan"]);
+        assert_eq!(s.search.aur_status, crate::app::state::AurStatus::Ready);
+        assert_eq!(s.search.results.len(), 1);
+        assert_eq!(s.search_len(), 4);
+
+        // Cursor past the repo hits lands on AUR rows.
+        assert!(s.current_aur().is_none());
+        apply(&mut s, Action::MoveDown);
+        assert_eq!(s.current_aur().unwrap().name, "yay");
+        assert!(s.current_entry().is_none());
+        for _ in 0..10 {
+            apply(&mut s, Action::MoveDown);
+        }
+        assert_eq!(s.current_aur().unwrap().name, "yay-git-orphan");
+    }
+
+    #[test]
+    fn a_reply_for_a_query_the_user_typed_past_is_dropped() {
+        let mut s = aur_state(None);
+        type_query(&mut s, "yay");
+        s.mark_aur_requested("yay".to_string());
+        type_query(&mut s, "x"); // now "yayx"
+        s.apply_aur_reply(aur_reply("yay"));
+        assert!(s.search.aur_hits.is_empty());
+        assert_eq!(s.search.aur_status, crate::app::state::AurStatus::Idle);
+    }
+
+    #[test]
+    fn a_failed_lookup_marks_the_aur_unavailable() {
+        let mut s = aur_state(None);
+        type_query(&mut s, "yay");
+        s.mark_aur_requested("yay".to_string());
+        s.apply_aur_reply(crate::aur::worker::AurReply {
+            query: "yay".to_string(),
+            result: Err("timed out".to_string()),
+        });
+        assert_eq!(
+            s.search.aur_status,
+            crate::app::state::AurStatus::Unavailable
+        );
+        assert_eq!(s.search_len(), 1, "repo hits are unaffected");
+    }
+
+    #[test]
+    fn installing_an_aur_hit_delegates_to_the_helper() {
+        let mut s = aur_state(Some("paru"));
+        type_query(&mut s, "yay");
+        s.mark_aur_requested("yay".to_string());
+        s.apply_aur_reply(aur_reply("yay"));
+        apply(&mut s, Action::MoveDown); // yay (AUR)
+        apply(&mut s, Action::RequestInstall);
+        let modal = s.modal.as_ref().expect("confirm modal");
+        assert_eq!(modal.command.display, "paru -S yay");
+    }
+
+    #[test]
+    fn multi_selecting_repo_and_aur_hits_goes_through_the_helper() {
+        let mut s = aur_state(Some("yay"));
+        type_query(&mut s, "yay");
+        s.mark_aur_requested("yay".to_string());
+        s.apply_aur_reply(aur_reply("yay"));
+        apply(&mut s, Action::MoveDown);
+        apply(&mut s, Action::MoveDown); // yay-git
+        apply(&mut s, Action::ToggleSelectCurrent);
+        assert!(s.search.checked.contains("yay-git"));
+        apply(&mut s, Action::RequestInstall);
+        assert_eq!(s.modal.as_ref().unwrap().command.display, "yay -S yay-git");
+    }
+
+    #[test]
+    fn installing_an_aur_hit_without_a_helper_is_refused_with_a_message() {
+        let mut s = aur_state(None);
+        type_query(&mut s, "yay");
+        s.mark_aur_requested("yay".to_string());
+        s.apply_aur_reply(aur_reply("yay"));
+        apply(&mut s, Action::MoveDown);
+        apply(&mut s, Action::RequestInstall);
+        assert!(s.modal.is_none());
+        assert!(s
+            .last_result
+            .as_deref()
+            .unwrap()
+            .contains("need an AUR helper"));
     }
 
     // -- Clean orphans -----------------------------------------------

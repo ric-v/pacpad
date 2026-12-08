@@ -451,6 +451,70 @@ mod tests {
     }
 
     #[test]
+    fn search_tab_lists_aur_hits_under_repo_hits_with_votes_in_the_detail_pane() {
+        use crate::app::state::AurStatus;
+        use ratatui::backend::TestBackend;
+        use ratatui::Terminal;
+
+        let mut s = crate::app::actions::tests::updates_state();
+        s.tab = Tab::Search;
+        s.search.aur_status = AurStatus::Idle;
+        s.search.query = "yay".to_string();
+        s.recompute_search();
+        s.mark_aur_requested("yay".to_string());
+        s.apply_aur_reply(crate::aur::worker::AurReply {
+            query: "yay".to_string(),
+            result: Ok(crate::aur::rpc::parse_response(crate::aur::rpc::tests::SAMPLE).unwrap()),
+        });
+        s.search.selected = 1; // first AUR row
+
+        let mut terminal = Terminal::new(TestBackend::new(120, 24)).unwrap();
+        terminal.draw(|f| render(f, &s)).unwrap();
+        let text = buffer_text(&terminal);
+
+        assert!(text.contains("1 match(es) + 3 aur"), "{text}");
+        let lines: Vec<&str> = text.lines().collect();
+        let row = |name: &str| {
+            lines
+                .iter()
+                .position(|l| l.starts_with(&format!("│{name} ")))
+                .unwrap_or_else(|| panic!("no row for {name}:\n{text}"))
+        };
+        assert!(row("yay-bin") < row("yay"), "repo/local hits first");
+        assert!(lines[row("yay")].contains("[aur]"));
+        assert!(lines[row("yay")].contains("▲ 2501"));
+        assert!(text.contains("(out of date)"));
+        // Detail pane for the selected AUR row.
+        assert!(text.contains("VOTES"), "{text}");
+        assert!(text.contains("2501"));
+        assert!(text.contains("POPULARITY"));
+        assert!(text.contains("31.42"));
+    }
+
+    #[test]
+    fn search_tab_shows_a_dim_line_when_the_aur_is_unavailable() {
+        use crate::app::state::AurStatus;
+        use ratatui::backend::TestBackend;
+        use ratatui::Terminal;
+
+        let mut s = crate::app::actions::tests::updates_state();
+        s.tab = Tab::Search;
+        s.search.aur_status = AurStatus::Idle;
+        s.search.query = "rip".to_string();
+        s.recompute_search();
+        s.mark_aur_requested("rip".to_string());
+        s.apply_aur_reply(crate::aur::worker::AurReply {
+            query: "rip".to_string(),
+            result: Err("offline".to_string()),
+        });
+        let mut terminal = Terminal::new(TestBackend::new(120, 24)).unwrap();
+        terminal.draw(|f| render(f, &s)).unwrap();
+        let text = buffer_text(&terminal);
+        assert!(text.contains("AUR unavailable"), "{text}");
+        assert!(text.contains("ripgrep"), "repo results still shown");
+    }
+
+    #[test]
     fn updates_tab_says_so_when_nothing_is_out_of_date() {
         use ratatui::backend::TestBackend;
         use ratatui::Terminal;

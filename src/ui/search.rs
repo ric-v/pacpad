@@ -12,10 +12,15 @@ use ratatui::Frame;
 
 use super::{detail, theme};
 use crate::alpm::index::PackageEntry;
+use crate::app::state::AurStatus;
 use crate::app::AppState;
+use crate::aur::rpc::AurPackage;
 
 pub fn render_subheader(frame: &mut Frame, area: Rect, state: &AppState) {
-    let count_text = format!("{} match(es)", state.search.results.len());
+    let mut count_text = format!("{} match(es)", state.search.results.len());
+    if !state.search.aur_hits.is_empty() {
+        count_text.push_str(&format!(" + {} aur", state.search.aur_hits.len()));
+    }
     let cols = Layout::horizontal([
         Constraint::Min(0),
         Constraint::Length(count_text.len() as u16 + 2),
@@ -52,7 +57,10 @@ pub fn render_body(frame: &mut Frame, area: Rect, state: &AppState) {
         Layout::horizontal([Constraint::Min(10), Constraint::Length(detail_width)]).split(area);
 
     render_table(frame, cols[0], state);
-    detail::render(frame, cols[1], state.current_entry());
+    match state.current_aur() {
+        Some(pkg) => detail::render_aur(frame, cols[1], pkg),
+        None => detail::render(frame, cols[1], state.current_entry()),
+    }
 }
 
 fn render_table(frame: &mut Frame, area: Rect, state: &AppState) {
@@ -66,12 +74,38 @@ fn render_table(frame: &mut Frame, area: Rect, state: &AppState) {
         Cell::from(Span::styled("STATUS", Style::default().fg(theme::FG_FAINT))),
     ]);
 
-    let rows: Vec<Row> = state
+    let mut rows: Vec<Row> = state
         .search
         .results
         .iter()
-        .map(|&(i, matched_desc)| result_row(&state.entries[i], matched_desc))
+        .map(|&(i, matched_desc)| {
+            let e = &state.entries[i];
+            result_row(e, matched_desc, state.search.checked.contains(&e.name))
+        })
         .collect();
+    rows.extend(
+        state
+            .search
+            .aur_hits
+            .iter()
+            .map(|p| aur_row(p, state.search.checked.contains(&p.name))),
+    );
+    // A trailing status line, never selectable: selection is clamped
+    // to `search_len()`, which doesn't count it.
+    let status = match state.search.aur_status {
+        AurStatus::Loading => Some("searching the AUR…"),
+        AurStatus::Unavailable => Some("AUR unavailable"),
+        AurStatus::Ready if state.search.aur_hits.is_empty() => Some("no AUR-only matches"),
+        _ => None,
+    };
+    if let Some(text) = status {
+        rows.push(Row::new(vec![Cell::from(Span::styled(
+            format!("  {text}"),
+            Style::default()
+                .fg(theme::FG_FAINT)
+                .add_modifier(Modifier::DIM),
+        ))]));
+    }
 
     let widths = [
         Constraint::Min(10),
@@ -90,7 +124,7 @@ fn render_table(frame: &mut Frame, area: Rect, state: &AppState) {
                 .add_modifier(Modifier::BOLD),
         );
 
-    let selected = if state.search.results.is_empty() {
+    let selected = if state.search_len() == 0 {
         None
     } else {
         Some(state.search.selected)
@@ -99,7 +133,32 @@ fn render_table(frame: &mut Frame, area: Rect, state: &AppState) {
     frame.render_stateful_widget(table, area, &mut table_state);
 }
 
-fn result_row(entry: &PackageEntry, matched_description: bool) -> Row<'_> {
+fn aur_row(pkg: &AurPackage, checked: bool) -> Row<'static> {
+    let mut name = vec![
+        Span::raw(if checked { "[x] " } else { "" }),
+        Span::raw(pkg.name.clone()),
+    ];
+    if pkg.out_of_date.is_some() {
+        name.push(Span::styled(
+            "  (out of date)",
+            Style::default().fg(theme::RED),
+        ));
+    }
+    Row::new(vec![
+        Cell::from(Line::from(name)),
+        Cell::from(Span::styled(
+            pkg.version.clone(),
+            Style::default().fg(theme::FG_DIM),
+        )),
+        Cell::from(Span::styled("[aur]", Style::default().fg(theme::AMBER))),
+        Cell::from(Span::styled(
+            format!("▲ {}", pkg.num_votes),
+            Style::default().fg(theme::FG_FAINT),
+        )),
+    ])
+}
+
+fn result_row(entry: &PackageEntry, matched_description: bool, checked: bool) -> Row<'_> {
     let source = entry
         .repo()
         .map(|r| format!("[{r}]"))
@@ -115,13 +174,15 @@ fn result_row(entry: &PackageEntry, matched_description: bool) -> Row<'_> {
         ("not installed", theme::FG_FAINT)
     };
 
+    let check = Span::raw(if checked { "[x] " } else { "" });
     let name_line = if matched_description {
         Line::from(vec![
+            check,
             Span::raw(entry.name.clone()),
             Span::styled("  (desc match)", Style::default().fg(theme::FG_FAINT)),
         ])
     } else {
-        Line::from(entry.name.clone())
+        Line::from(vec![check, Span::raw(entry.name.clone())])
     };
 
     Row::new(vec![

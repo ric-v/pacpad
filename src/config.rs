@@ -19,6 +19,9 @@ pub struct Config {
     /// binary name looked up on `$PATH`. Ignored (falls through to
     /// detection) if it doesn't resolve to something installed.
     pub aur_helper: Option<String>,
+    /// `false` turns off the Search tab's AUR lookups (same as
+    /// `--no-aur`). On by default.
+    pub aur_search: Option<bool>,
 }
 
 impl Config {
@@ -72,7 +75,18 @@ mod tests {
         let cfg = Config::load_from(&path);
         assert_eq!(cfg.browser.as_deref(), Some("brave"));
         assert_eq!(cfg.terminal.as_deref(), Some("wezterm"));
+        assert_eq!(cfg.aur_search, None);
 
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn parses_aur_search_off() {
+        let dir = std::env::temp_dir().join(format!("pacpad-cfg-aur-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        std::fs::write(&path, "aur_search = false\n").unwrap();
+        assert_eq!(Config::load_from(&path).aur_search, Some(false));
         std::fs::remove_dir_all(&dir).ok();
     }
 }
