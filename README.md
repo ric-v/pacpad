@@ -47,7 +47,7 @@ reference, `q`/`Ctrl+C` to quit.
 cargo build --release
 ```
 
-Requires a Rust toolchain (edition 2021, `rust-version = "1.82"` per `Cargo.toml`)
+Requires a Rust toolchain (edition 2021, `rust-version = "1.88"` per `Cargo.toml`)
 and a recent `pacman`.
 
 ## Status
