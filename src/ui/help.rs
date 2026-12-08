@@ -50,6 +50,15 @@ const SECTIONS: &[Section] = &[
         ],
     },
     Section {
+        title: "Updates",
+        bindings: &[
+            ("↑↓ / jk", "move"),
+            ("space", "select"),
+            ("enter", "update selected (pacman -S --needed)"),
+            ("u", "update system"),
+        ],
+    },
+    Section {
         title: "Apps",
         bindings: &[
             ("↑↓ / jk", "move"),

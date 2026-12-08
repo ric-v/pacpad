@@ -42,6 +42,9 @@ pub enum Action {
     RequestMarkExplicit,
     RequestMarkDependency,
     RequestUpdateSystem,
+    /// Updates tab: upgrade the checked packages (or the current row)
+    /// via `pacman -S --needed`, through the confirm modal.
+    RequestUpgradeSelected,
     /// These two skip the confirm modal (non-destructive) and go
     /// straight to `state.execute`.
     RequestListFiles,
@@ -140,6 +143,9 @@ pub fn apply(state: &mut AppState, action: Action) {
             packages: targets,
         }),
         Action::RequestUpdateSystem => open_modal(state, |_| txn::Action::UpdateSystem),
+        Action::RequestUpgradeSelected => {
+            open_modal(state, |targets| txn::Action::Upgrade { packages: targets })
+        }
 
         Action::RequestListFiles => {
             if let Some(entry) = state.current_entry() {
@@ -415,7 +421,10 @@ fn move_selection(state: &mut AppState, delta: i32) {
             let len = state.apps.len();
             state.apps.selected = clamp_move(state.apps.selected, delta, len);
         }
-        Tab::Updates => {}
+        Tab::Updates => {
+            let len = state.updates.visible.len();
+            state.updates.selected = clamp_move(state.updates.selected, delta, len);
+        }
     }
 }
 
@@ -435,7 +444,8 @@ fn toggle_select_current(state: &mut AppState) {
     let set = match state.tab {
         Tab::Installed => &mut state.installed.checked,
         Tab::Search => &mut state.search.checked,
-        Tab::Apps | Tab::Updates => return,
+        Tab::Updates => &mut state.updates.checked,
+        Tab::Apps => return,
     };
     if !set.remove(&name) {
         set.insert(name);
@@ -461,7 +471,7 @@ fn cycle_sort(state: &mut AppState) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::alpm::index::PackageIndex;
     use crate::alpm::local::read_local_db;
@@ -783,6 +793,98 @@ mod tests {
         let mut s = state();
         s.tab = Tab::Apps;
         apply(&mut s, Action::RequestRemove);
+        assert!(s.modal.is_none());
+    }
+
+    // -- Updates tab -------------------------------------------------
+
+    /// The `updates` fixture: ripgrep, zoxide (epoch bump) and less
+    /// are behind their repo versions; bat is locally *newer*; yay-bin
+    /// is foreign.
+    pub(crate) fn updates_state() -> AppState {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/updates");
+        let locals = read_local_db(&root.join("local")).unwrap();
+        let mut syncs = read_sync_db(&root.join("sync/core.db"), "core").unwrap();
+        syncs.extend(read_sync_db(&root.join("sync/extra.db"), "extra").unwrap());
+        AppState::new(PackageIndex::build(locals, syncs), None)
+    }
+
+    fn update_names(s: &AppState) -> Vec<&str> {
+        s.updates
+            .visible
+            .iter()
+            .map(|&i| s.entries[i].name.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn updates_lists_only_strictly_newer_repo_versions_sorted_by_name() {
+        let s = updates_state();
+        // Not bat (local is newer), not eza (equal), not yay-bin
+        // (foreign), not fd (not installed).
+        assert_eq!(update_names(&s), vec!["less", "ripgrep", "zoxide"]);
+    }
+
+    #[test]
+    fn updates_enter_on_the_current_row_plans_a_needed_install() {
+        let mut s = updates_state();
+        s.tab = Tab::Updates;
+        apply(&mut s, Action::MoveDown); // ripgrep
+        apply(&mut s, Action::RequestUpgradeSelected);
+        let modal = s.modal.as_ref().expect("confirm modal opens");
+        assert!(!modal.is_guarded());
+        assert_eq!(modal.command.program, "sudo");
+        assert_eq!(
+            modal.command.args,
+            vec!["pacman", "-S", "--needed", "ripgrep"]
+        );
+        assert!(s.execute.is_none(), "nothing runs before confirm");
+    }
+
+    #[test]
+    fn updates_multi_select_targets_every_checked_row_in_name_order() {
+        let mut s = updates_state();
+        s.tab = Tab::Updates;
+        apply(&mut s, Action::MoveDown);
+        apply(&mut s, Action::MoveDown); // zoxide
+        apply(&mut s, Action::ToggleSelectCurrent);
+        apply(&mut s, Action::MoveUp);
+        apply(&mut s, Action::MoveUp); // less
+        apply(&mut s, Action::ToggleSelectCurrent);
+        apply(&mut s, Action::MoveDown); // cursor on ripgrep, not checked
+        apply(&mut s, Action::RequestUpgradeSelected);
+        assert_eq!(
+            s.modal.as_ref().unwrap().command.display,
+            "sudo pacman -S --needed less zoxide"
+        );
+        apply(&mut s, Action::ModalConfirm);
+        assert_eq!(
+            s.execute.as_ref().unwrap().display,
+            "sudo pacman -S --needed less zoxide"
+        );
+    }
+
+    #[test]
+    fn updates_selection_clamps_and_u_is_a_full_system_update() {
+        let mut s = updates_state();
+        s.tab = Tab::Updates;
+        for _ in 0..10 {
+            apply(&mut s, Action::MoveDown);
+        }
+        assert_eq!(s.updates.selected, 2);
+        apply(&mut s, Action::RequestUpdateSystem);
+        assert_eq!(
+            s.modal.as_ref().unwrap().command.display,
+            "sudo pacman -Syu"
+        );
+    }
+
+    #[test]
+    fn updates_enter_with_nothing_listed_does_nothing() {
+        let mut s = state(); // shared fixture: nothing is out of date
+        s.tab = Tab::Updates;
+        assert!(s.updates.visible.is_empty());
+        apply(&mut s, Action::RequestUpgradeSelected);
         assert!(s.modal.is_none());
     }
 

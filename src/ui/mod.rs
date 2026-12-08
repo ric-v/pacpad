@@ -17,6 +17,7 @@ mod running;
 mod search;
 mod splash;
 mod theme;
+mod updates;
 
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
@@ -84,7 +85,10 @@ pub fn render(frame: &mut Frame, state: &AppState) {
 
     render_tabs(frame, rows[0], state);
 
-    let has_split = matches!(state.tab, Tab::Installed | Tab::Search | Tab::Apps);
+    let has_split = matches!(
+        state.tab,
+        Tab::Installed | Tab::Search | Tab::Apps | Tab::Updates
+    );
     let tee_col = if has_split {
         Some(body_detail_width(rows[4].width))
     } else {
@@ -98,7 +102,7 @@ pub fn render(frame: &mut Frame, state: &AppState) {
         Tab::Installed => installed::render_subheader(frame, rows[2], state),
         Tab::Search => search::render_subheader(frame, rows[2], state),
         Tab::Apps => apps::render_subheader(frame, rows[2], state),
-        Tab::Updates => render_centered_note(frame, rows[2], ""),
+        Tab::Updates => updates::render_subheader(frame, rows[2], state),
     }
 
     render_divider(frame, rows[3], tee_col_from_start.map(|c| (c, '┬')));
@@ -107,12 +111,7 @@ pub fn render(frame: &mut Frame, state: &AppState) {
         Tab::Installed => installed::render_body(frame, rows[4], state),
         Tab::Search => search::render_body(frame, rows[4], state),
         Tab::Apps => apps::render_body(frame, rows[4], state),
-        Tab::Updates => render_placeholder(
-            frame,
-            rows[4],
-            "Updates",
-            "Version-diff listing is still pending -- press u on the Installed tab to run a full system update now.",
-        ),
+        Tab::Updates => updates::render_body(frame, rows[4], state),
     }
 
     match result_banner(state) {
@@ -299,7 +298,12 @@ fn render_footer(frame: &mut Frame, area: Rect, state: &AppState) {
             ("q", theme::FG_FAINT, "quit"),
         ],
         Tab::Updates => &[
-            ("1-4", theme::FG_FAINT, "jump tab"),
+            ("↑↓/jk", theme::FG_FAINT, "nav"),
+            ("space", theme::FG_FAINT, "select"),
+            ("enter", theme::GREEN, "update selected"),
+            ("u", theme::AMBER, "update all"),
+            ("o", theme::FG_FAINT, "url"),
+            ("tab", theme::FG_FAINT, "switch"),
             ("q", theme::FG_FAINT, "quit"),
         ],
     };
@@ -319,30 +323,6 @@ fn render_footer(frame: &mut Frame, area: Rect, state: &AppState) {
         ));
     }
     frame.render_widget(Paragraph::new(Line::from(spans)), area);
-}
-
-fn render_placeholder(frame: &mut Frame, area: Rect, title: &str, note: &str) {
-    let lines = vec![
-        Line::default(),
-        Line::styled(
-            title,
-            Style::default()
-                .fg(theme::FG_DIM)
-                .add_modifier(Modifier::BOLD),
-        ),
-        Line::styled(note, Style::default().fg(theme::FG_FAINT)),
-    ];
-    frame.render_widget(
-        Paragraph::new(lines).alignment(ratatui::layout::Alignment::Center),
-        area,
-    );
-}
-
-fn render_centered_note(frame: &mut Frame, area: Rect, text: &str) {
-    frame.render_widget(
-        Paragraph::new(Line::styled(text, Style::default().fg(theme::FG_FAINT))),
-        area,
-    );
 }
 
 fn render_too_small(frame: &mut Frame, area: Rect) {
@@ -419,6 +399,66 @@ mod tests {
             .to_ascii_lowercase()
             .contains("error"));
         assert!(!"done".to_ascii_lowercase().contains("error"));
+    }
+
+    fn buffer_text(terminal: &ratatui::Terminal<ratatui::backend::TestBackend>) -> String {
+        let buffer = terminal.backend().buffer();
+        let mut out = String::new();
+        for y in 0..buffer.area.height {
+            for x in 0..buffer.area.width {
+                out.push_str(buffer.cell((x, y)).unwrap().symbol());
+            }
+            out.push('\n');
+        }
+        out
+    }
+
+    #[test]
+    fn updates_tab_renders_versions_side_by_side() {
+        use ratatui::backend::TestBackend;
+        use ratatui::Terminal;
+
+        let mut s = crate::app::actions::tests::updates_state();
+        s.tab = Tab::Updates;
+        s.updates.checked.insert("zoxide".to_string());
+
+        let mut terminal = Terminal::new(TestBackend::new(120, 24)).unwrap();
+        terminal.draw(|f| render(f, &s)).unwrap();
+        let text = buffer_text(&terminal);
+
+        assert!(text.contains("3 updates available"), "{text}");
+        assert!(text.contains("1 selected"), "{text}");
+        assert!(text.contains("INSTALLED"));
+        assert!(text.contains("AVAILABLE"));
+        let ripgrep = text.lines().find(|l| l.contains("ripgrep ")).unwrap();
+        assert!(ripgrep.contains("14.1.1-1"), "{ripgrep}");
+        assert!(ripgrep.contains("15.2.0-1"), "{ripgrep}");
+        assert!(ripgrep.contains("[extra]"), "{ripgrep}");
+        let zoxide = text.lines().find(|l| l.contains("zoxide ")).unwrap();
+        assert!(zoxide.contains("[x]"), "{zoxide}");
+        assert!(zoxide.contains("1:0.9.0-1"), "{zoxide}");
+        assert!(text
+            .lines()
+            .any(|l| l.contains("less") && l.contains("[core]")));
+        assert!(!text.contains("yay-bin"), "foreign packages are not listed");
+        assert!(
+            !text.contains(" bat "),
+            "a locally newer build is not an update"
+        );
+    }
+
+    #[test]
+    fn updates_tab_says_so_when_nothing_is_out_of_date() {
+        use ratatui::backend::TestBackend;
+        use ratatui::Terminal;
+
+        let mut s = state();
+        s.tab = Tab::Updates;
+        let mut terminal = Terminal::new(TestBackend::new(120, 24)).unwrap();
+        terminal.draw(|f| render(f, &s)).unwrap();
+        let text = buffer_text(&terminal);
+        assert!(text.contains("0 updates available"));
+        assert!(text.contains("Everything is up to date"));
     }
 
     #[test]

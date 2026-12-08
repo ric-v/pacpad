@@ -144,6 +144,16 @@ pub struct SearchState {
     pub checked: HashSet<String>,
 }
 
+/// The Updates tab: every installed repo package whose sync version
+/// is newer by `vercmp`, sorted by name. Foreign packages never
+/// appear -- the sync databases know nothing about AUR versions.
+pub struct UpdatesState {
+    /// Indices into `AppState::entries`, sorted by name.
+    pub visible: Vec<usize>,
+    pub selected: usize,
+    pub checked: HashSet<String>,
+}
+
 /// A confirm modal awaiting the user's Enter/Esc -- built by
 /// `app::actions` (which calls into `txn::plan`/`txn::guard`, both
 /// pure) whenever an action key is pressed. Nothing here does I/O;
@@ -182,6 +192,7 @@ pub struct AppState {
     pub tab: Tab,
     pub installed: InstalledState,
     pub search: SearchState,
+    pub updates: UpdatesState,
     pub modal: Option<Modal>,
     pub apps: AppsState,
     /// Set by `Action::ModalConfirm`; drained by the main loop, which
@@ -268,6 +279,11 @@ impl AppState {
                 selected: 0,
                 checked: HashSet::new(),
             },
+            updates: UpdatesState {
+                visible: Vec::new(),
+                selected: 0,
+                checked: HashSet::new(),
+            },
             modal: None,
             apps: AppsState::default(),
             execute: None,
@@ -282,6 +298,7 @@ impl AppState {
         };
         state.recompute_installed();
         state.recompute_search();
+        state.recompute_updates();
         state
     }
 
@@ -320,8 +337,10 @@ impl AppState {
         self.entries = index.entries;
         self.installed.checked.clear();
         self.search.checked.clear();
+        self.updates.checked.clear();
         self.recompute_installed();
         self.recompute_search();
+        self.recompute_updates();
     }
 
     /// The package names an action should target: the multi-selected
@@ -331,10 +350,15 @@ impl AppState {
         let (checked, current) = match self.tab {
             Tab::Installed => (&self.installed.checked, self.current_entry()),
             Tab::Search => (&self.search.checked, self.current_entry()),
-            Tab::Apps | Tab::Updates => return Vec::new(),
+            Tab::Updates => (&self.updates.checked, self.current_entry()),
+            Tab::Apps => return Vec::new(),
         };
         if !checked.is_empty() {
-            checked.iter().cloned().collect()
+            // Sorted so the planned argv (and the confirm modal) is
+            // stable rather than following HashSet iteration order.
+            let mut names: Vec<String> = checked.iter().cloned().collect();
+            names.sort();
+            names
         } else {
             current.map(|e| vec![e.name.clone()]).unwrap_or_default()
         }
@@ -383,6 +407,21 @@ impl AppState {
         }
     }
 
+    /// `entries` is already sorted by name (see `PackageIndex::build`),
+    /// so filtering in order keeps the list name-sorted.
+    pub fn recompute_updates(&mut self) {
+        self.updates.visible = self
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.has_update())
+            .map(|(i, _)| i)
+            .collect();
+        if self.updates.selected >= self.updates.visible.len() {
+            self.updates.selected = self.updates.visible.len().saturating_sub(1);
+        }
+    }
+
     pub fn recompute_search(&mut self) {
         let hits = search::search(&self.entries, &self.search.query);
         self.search.results = hits
@@ -408,7 +447,12 @@ impl AppState {
                 .results
                 .get(self.search.selected)
                 .map(|&(i, _)| &self.entries[i]),
-            _ => None,
+            Tab::Updates => self
+                .updates
+                .visible
+                .get(self.updates.selected)
+                .map(|&i| &self.entries[i]),
+            Tab::Apps => None,
         }
     }
 }

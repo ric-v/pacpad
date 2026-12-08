@@ -160,6 +160,7 @@ fn title_for(modal: &Modal) -> &'static str {
         Action::MarkExplicit { .. } => "Mark Explicit",
         Action::MarkDependency { .. } => "Mark as Dependency",
         Action::UpdateSystem => "Update System",
+        Action::Upgrade { .. } => "Update Selected",
         Action::ListFiles { .. } => "List Files",
         Action::OpenUrl { .. } => "Open URL",
     }
