@@ -42,6 +42,9 @@ pub enum Action {
     RequestMarkExplicit,
     RequestMarkDependency,
     RequestUpdateSystem,
+    /// Installed tab: remove every orphan in one `pacman -Rns`, via
+    /// the confirm modal (and the protected-package guard).
+    RequestRemoveOrphans,
     /// Updates tab: upgrade the checked packages (or the current row)
     /// via `pacman -S --needed`, through the confirm modal.
     RequestUpgradeSelected,
@@ -143,6 +146,7 @@ pub fn apply(state: &mut AppState, action: Action) {
             packages: targets,
         }),
         Action::RequestUpdateSystem => open_modal(state, |_| txn::Action::UpdateSystem),
+        Action::RequestRemoveOrphans => request_remove_orphans(state),
         Action::RequestUpgradeSelected => {
             open_modal(state, |targets| txn::Action::Upgrade { packages: targets })
         }
@@ -353,13 +357,33 @@ fn entry_url(entry: &crate::alpm::index::PackageEntry) -> Option<String> {
 /// -- or does nothing if there's genuinely nothing to act on.
 fn open_modal(state: &mut AppState, build: impl FnOnce(Vec<String>) -> txn::Action) {
     let targets = state.action_targets();
-    let action = build(targets.clone());
+    let action = build(targets);
+    open_modal_for(state, action);
+}
 
+/// Every orphan on the system, regardless of filter or selection --
+/// refused with a banner rather than an empty modal when there are
+/// none.
+fn request_remove_orphans(state: &mut AppState) {
+    let packages: Vec<String> = state
+        .entries
+        .iter()
+        .filter(|e| e.is_orphan(&state.required_names))
+        .map(|e| e.name.clone())
+        .collect();
+    if packages.is_empty() {
+        state.set_last_result("no orphans to remove".to_string());
+        return;
+    }
+    open_modal_for(state, txn::Action::RemoveOrphans { packages });
+}
+
+fn open_modal_for(state: &mut AppState, action: txn::Action) {
     if action.packages().is_empty() && !matches!(action, txn::Action::UpdateSystem) {
         return;
     }
 
-    let target_entries = state.resolve(&targets);
+    let target_entries = state.resolve(action.packages());
 
     let needs_aur = matches!(
         action,
@@ -794,6 +818,72 @@ pub(crate) mod tests {
         s.tab = Tab::Apps;
         apply(&mut s, Action::RequestRemove);
         assert!(s.modal.is_none());
+    }
+
+    // -- Clean orphans -----------------------------------------------
+
+    #[test]
+    fn remove_orphans_targets_every_orphan_regardless_of_selection() {
+        let mut s = updates_state(); // libgit2 and oniguruma are orphans
+        s.tab = Tab::Installed;
+        s.installed.checked.insert("eza".to_string());
+        select_by_name(&mut s, "ripgrep");
+        apply(&mut s, Action::RequestRemoveOrphans);
+
+        let modal = s.modal.as_ref().expect("modal opens");
+        assert!(!modal.is_guarded());
+        assert_eq!(
+            modal.command.args,
+            vec!["pacman", "-Rns", "libgit2", "oniguruma"]
+        );
+        assert_eq!(
+            modal.action.packages(),
+            &["libgit2".to_string(), "oniguruma".to_string()]
+        );
+        apply(&mut s, Action::ModalConfirm);
+        assert_eq!(
+            s.execute.unwrap().display,
+            "sudo pacman -Rns libgit2 oniguruma"
+        );
+    }
+
+    #[test]
+    fn remove_orphans_with_none_is_refused_with_a_banner() {
+        let index = PackageIndex::build(vec![], vec![]);
+        let mut s = AppState::new(index, None);
+        s.entries = vec![protected_entry("glibc")]; // explicit, not an orphan
+        s.required_names = Default::default();
+        apply(&mut s, Action::RequestRemoveOrphans);
+        assert!(s.modal.is_none());
+        assert!(s.execute.is_none());
+        assert_eq!(s.last_result.as_deref(), Some("no orphans to remove"));
+    }
+
+    #[test]
+    fn remove_orphans_still_needs_typed_confirmation_for_a_protected_orphan() {
+        let index = PackageIndex::build(vec![], vec![]);
+        let mut s = AppState::new(index, None);
+        let mut sudo = protected_entry("sudo");
+        sudo.local.as_mut().unwrap().reason = crate::alpm::local::InstallReason::Dependency;
+        let mut libfoo = protected_entry("libfoo");
+        libfoo.local.as_mut().unwrap().reason = crate::alpm::local::InstallReason::Dependency;
+        s.entries = vec![libfoo, sudo];
+        s.required_names = Default::default();
+        s.recompute_installed();
+
+        apply(&mut s, Action::RequestRemoveOrphans);
+        let modal = s.modal.as_ref().unwrap();
+        assert_eq!(modal.command.args, vec!["pacman", "-Rns", "libfoo", "sudo"]);
+        assert!(modal.is_guarded());
+        assert_eq!(modal.guard_reasons[0].0, "sudo");
+
+        apply(&mut s, Action::ModalConfirm);
+        assert!(s.execute.is_none(), "plain Enter must not confirm");
+        for c in "REMOVE".chars() {
+            apply(&mut s, Action::ModalTypeChar(c));
+        }
+        apply(&mut s, Action::ModalConfirm);
+        assert!(s.execute.is_some());
     }
 
     // -- Updates tab -------------------------------------------------

@@ -275,6 +275,7 @@ fn render_footer(frame: &mut Frame, area: Rect, state: &AppState) {
             ("u", theme::AMBER, "update"),
             ("f", theme::FG_FAINT, "files"),
             ("o", theme::FG_FAINT, "url"),
+            ("O", theme::RED, "orphans"),
             ("s", theme::FG_FAINT, "sort"),
             ("/", theme::FG_FAINT, "search"),
             ("q", theme::FG_FAINT, "quit"),

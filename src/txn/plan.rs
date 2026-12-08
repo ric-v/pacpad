@@ -60,6 +60,12 @@ pub enum Action {
     Reinstall {
         packages: Vec<String>,
     },
+    /// Removes every orphan (`pacman -Qdt` semantics, computed by the
+    /// index) by explicit name with `-Rns`, so the confirm modal can
+    /// show the exact list rather than a `$(pacman -Qdtq)` subshell.
+    RemoveOrphans {
+        packages: Vec<String>,
+    },
     MarkExplicit {
         packages: Vec<String>,
     },
@@ -90,6 +96,7 @@ impl Action {
             Action::Install { packages }
             | Action::Remove { packages, .. }
             | Action::Reinstall { packages }
+            | Action::RemoveOrphans { packages }
             | Action::MarkExplicit { packages }
             | Action::MarkDependency { packages }
             | Action::Upgrade { packages } => packages,
@@ -98,7 +105,7 @@ impl Action {
     }
 
     pub fn is_destructive_removal(&self) -> bool {
-        matches!(self, Action::Remove { .. })
+        matches!(self, Action::Remove { .. } | Action::RemoveOrphans { .. })
     }
 }
 
@@ -119,6 +126,9 @@ pub fn plan(action: &Action, aur_helper: Option<&str>) -> PlannedCommand {
         } => {
             let flag = if *recursive { "-Rns" } else { "-R" };
             PlannedCommand::new("sudo", prefixed_args("pacman", flag, packages))
+        }
+        Action::RemoveOrphans { packages } => {
+            PlannedCommand::new("sudo", prefixed_args("pacman", "-Rns", packages))
         }
         Action::Reinstall { packages } => match aur_helper {
             Some(helper) => PlannedCommand::new(helper, args_with("-S", packages)),
@@ -213,6 +223,18 @@ mod tests {
         };
         let cmd = plan(&action, None);
         assert_eq!(cmd.args, vec!["pacman", "-R", "cowsay"]);
+    }
+
+    #[test]
+    fn remove_orphans_is_rns_by_explicit_name_and_never_uses_a_helper() {
+        let action = Action::RemoveOrphans {
+            packages: pkgs(&["libgit2", "oniguruma"]),
+        };
+        let cmd = plan(&action, Some("yay"));
+        assert_eq!(cmd.program, "sudo");
+        assert_eq!(cmd.args, vec!["pacman", "-Rns", "libgit2", "oniguruma"]);
+        assert_eq!(cmd.display, "sudo pacman -Rns libgit2 oniguruma");
+        assert!(action.is_destructive_removal());
     }
 
     #[test]

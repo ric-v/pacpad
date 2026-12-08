@@ -127,6 +127,7 @@ fn map_installed_key(key: KeyEvent) -> Option<Action> {
         KeyCode::Char('u') => Some(Action::RequestUpdateSystem),
         KeyCode::Char('f') => Some(Action::RequestListFiles),
         KeyCode::Char('o') => Some(Action::RequestOpenUrl),
+        KeyCode::Char('O') => Some(Action::RequestRemoveOrphans),
         _ => None,
     }
 }
@@ -456,6 +457,10 @@ mod tests {
         assert_eq!(
             map_key(&s, key(KeyCode::Char('o'))),
             Some(Action::RequestOpenUrl)
+        );
+        assert_eq!(
+            map_key(&s, key_mod(KeyCode::Char('O'), KeyModifiers::SHIFT)),
+            Some(Action::RequestRemoveOrphans)
         );
     }
 

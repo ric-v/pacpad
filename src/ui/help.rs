@@ -37,6 +37,7 @@ const SECTIONS: &[Section] = &[
             ("e / D", "mark explicit / as dependency"),
             ("u", "update system"),
             ("f / o", "list files / open URL"),
+            ("O", "remove all orphans (pacman -Rns)"),
         ],
     },
     Section {
