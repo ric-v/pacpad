@@ -150,13 +150,7 @@ fn render_table(frame: &mut Frame, area: Rect, state: &AppState) {
         i += 1;
         let highlight = (state.apps.selected >= state.apps.webapps.len())
             .then(|| state.apps.selected - state.apps.webapps.len());
-        render_entries_table(
-            frame,
-            rows[i],
-            &state.apps.tuiapps,
-            highlight,
-            theme::RED,
-        );
+        render_entries_table(frame, rows[i], &state.apps.tuiapps, highlight, theme::RED);
     }
 }
 

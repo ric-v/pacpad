@@ -53,9 +53,7 @@ pub fn render(frame: &mut Frame, state: &AppState) {
     let title = Line::from(vec![
         Span::styled(
             " pac",
-            Style::default()
-                .fg(theme::RED)
-                .add_modifier(Modifier::BOLD),
+            Style::default().fg(theme::RED).add_modifier(Modifier::BOLD),
         ),
         Span::styled(
             "pad ",
@@ -487,7 +485,10 @@ mod tests {
             // Verify help popup uses ACCENT (indigo) border
             let popup_top_y = (24 - 18) / 2; // centered
             let popup_left_x = (100 - 60) / 2;
-            assert_eq!(buffer_help.cell((popup_left_x, popup_top_y)).unwrap().fg, theme::ACCENT);
+            assert_eq!(
+                buffer_help.cell((popup_left_x, popup_top_y)).unwrap().fg,
+                theme::ACCENT
+            );
         }
     }
 }

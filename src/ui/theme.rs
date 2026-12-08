@@ -47,4 +47,3 @@ pub const MAGENTA: Color = RED;
 /// mascot animations so it stays a delight rather than competing
 /// with operational UI status colors.
 pub const YELLOW: Color = Color::Rgb(216, 174, 52);
-
