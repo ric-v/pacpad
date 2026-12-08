@@ -228,7 +228,7 @@ fn installed_or_download_size(entry: &PackageEntry) -> u64 {
         .unwrap_or(0)
 }
 
-pub(super) fn format_size(bytes: u64) -> String {
+pub(crate) fn format_size(bytes: u64) -> String {
     const UNITS: [&str; 4] = ["B", "KB", "MB", "GB"];
     let mut size = bytes as f64;
     let mut unit = 0;

@@ -19,6 +19,8 @@ mod splash;
 mod theme;
 mod updates;
 
+pub(crate) use detail::format_size;
+
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};

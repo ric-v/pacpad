@@ -13,7 +13,7 @@ mod xdg;
 
 use clap::Parser;
 
-fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<std::process::ExitCode> {
     let cli = cli::Cli::parse();
     cli::run(cli)
 }
