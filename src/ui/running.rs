@@ -54,7 +54,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &RunningView, tick: u64) {
 fn title_and_color(view: &RunningView, tick: u64) -> (Line<'static>, RColor) {
     let (glyph, color, label) = match view.finished {
         None => {
-            let mouth = if tick % 2 == 0 { "ᗧ" } else { "ᗤ" };
+            let mouth = if tick.is_multiple_of(2) { "ᗧ" } else { "ᗤ" };
             (
                 mouth.to_string(),
                 theme::YELLOW,

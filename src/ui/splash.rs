@@ -54,7 +54,7 @@ pub fn frame_at(tick: u64) -> SplashFrame {
 
     SplashFrame {
         before,
-        mouth_open: tick % 2 == 0,
+        mouth_open: tick.is_multiple_of(2),
         after,
     }
 }
