@@ -249,6 +249,7 @@ mod tests {
             browser: Some("sh".to_string()),
             terminal: None,
             aur_helper: None,
+            aur_search: None,
         };
         let resolved = resolve(&cfg).unwrap();
         assert!(resolved.is_file());
@@ -260,6 +261,7 @@ mod tests {
             browser: Some("pacpad-definitely-not-a-real-browser".to_string()),
             terminal: None,
             aur_helper: None,
+            aur_search: None,
         };
         assert!(resolve(&cfg).is_err());
     }

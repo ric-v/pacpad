@@ -9,6 +9,8 @@ use std::path::PathBuf;
 
 use crate::alpm::index::{Counts, PackageEntry, PackageIndex};
 use crate::alpm::search;
+use crate::aur::rpc::AurPackage;
+use crate::aur::worker::AurReply;
 use crate::launcher::entry::ManagedEntry;
 use crate::launcher::terminal::WindowStyle;
 use crate::launcher::{tuiapp::NewTuiApp, webapp::NewWebapp};
@@ -140,6 +142,47 @@ pub struct SearchState {
     pub query: String,
     /// (entry index, matched-on-description) pairs, in ranked order.
     pub results: Vec<(usize, bool)>,
+    /// Indexes `results` followed by `aur_hits`: a value past the end
+    /// of `results` selects an AUR row.
+    pub selected: usize,
+    pub checked: HashSet<String>,
+    pub aur_status: AurStatus,
+    /// AUR-only packages for `aur_query`, listed under the repo hits.
+    /// Anything already in the index (installed or in a repo) is left
+    /// out, since it's already listed above.
+    pub aur_hits: Vec<AurPackage>,
+    /// The query `aur_status`/`aur_hits` describe (trimmed).
+    pub aur_query: String,
+    /// `tick` of the last query edit, for debouncing AUR requests.
+    pub query_changed_tick: u64,
+}
+
+/// Where the Search tab's AUR lookup stands for the current query.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AurStatus {
+    /// Disabled (`--no-aur`, `aur_search = false`), or never started,
+    /// which is what every test state gets.
+    Off,
+    /// Enabled, nothing requested for this query yet.
+    Idle,
+    Loading,
+    Ready,
+    /// Offline, timed out, or the AUR returned an error.
+    Unavailable,
+}
+
+/// Ticks (90ms each) a query must sit unchanged before it's sent to
+/// the AUR, so typing "ripgrep" costs one request, not seven.
+pub const AUR_DEBOUNCE_TICKS: u64 = 4;
+/// AUR rows shown at most; a broad query matches thousands.
+pub const AUR_MAX_HITS: usize = 50;
+
+/// The Updates tab: every installed repo package whose sync version
+/// is newer by `vercmp`, sorted by name. Foreign packages never
+/// appear -- the sync databases know nothing about AUR versions.
+pub struct UpdatesState {
+    /// Indices into `AppState::entries`, sorted by name.
+    pub visible: Vec<usize>,
     pub selected: usize,
     pub checked: HashSet<String>,
 }
@@ -182,6 +225,7 @@ pub struct AppState {
     pub tab: Tab,
     pub installed: InstalledState,
     pub search: SearchState,
+    pub updates: UpdatesState,
     pub modal: Option<Modal>,
     pub apps: AppsState,
     /// Set by `Action::ModalConfirm`; drained by the main loop, which
@@ -267,6 +311,15 @@ impl AppState {
                 results: Vec::new(),
                 selected: 0,
                 checked: HashSet::new(),
+                aur_status: AurStatus::Off,
+                aur_hits: Vec::new(),
+                aur_query: String::new(),
+                query_changed_tick: 0,
+            },
+            updates: UpdatesState {
+                visible: Vec::new(),
+                selected: 0,
+                checked: HashSet::new(),
             },
             modal: None,
             apps: AppsState::default(),
@@ -282,6 +335,7 @@ impl AppState {
         };
         state.recompute_installed();
         state.recompute_search();
+        state.recompute_updates();
         state
     }
 
@@ -320,8 +374,10 @@ impl AppState {
         self.entries = index.entries;
         self.installed.checked.clear();
         self.search.checked.clear();
+        self.updates.checked.clear();
         self.recompute_installed();
         self.recompute_search();
+        self.recompute_updates();
     }
 
     /// The package names an action should target: the multi-selected
@@ -331,12 +387,22 @@ impl AppState {
         let (checked, current) = match self.tab {
             Tab::Installed => (&self.installed.checked, self.current_entry()),
             Tab::Search => (&self.search.checked, self.current_entry()),
-            Tab::Apps | Tab::Updates => return Vec::new(),
+            Tab::Updates => (&self.updates.checked, self.current_entry()),
+            Tab::Apps => return Vec::new(),
         };
+        let current = current.map(|e| e.name.clone()).or_else(|| {
+            matches!(self.tab, Tab::Search)
+                .then(|| self.current_aur().map(|p| p.name.clone()))
+                .flatten()
+        });
         if !checked.is_empty() {
-            checked.iter().cloned().collect()
+            // Sorted so the planned argv (and the confirm modal) is
+            // stable rather than following HashSet iteration order.
+            let mut names: Vec<String> = checked.iter().cloned().collect();
+            names.sort();
+            names
         } else {
-            current.map(|e| vec![e.name.clone()]).unwrap_or_default()
+            current.map(|n| vec![n]).unwrap_or_default()
         }
     }
 
@@ -383,14 +449,125 @@ impl AppState {
         }
     }
 
+    /// `entries` is already sorted by name (see `PackageIndex::build`),
+    /// so filtering in order keeps the list name-sorted.
+    pub fn recompute_updates(&mut self) {
+        self.updates.visible = self
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.has_update())
+            .map(|(i, _)| i)
+            .collect();
+        if self.updates.selected >= self.updates.visible.len() {
+            self.updates.selected = self.updates.visible.len().saturating_sub(1);
+        }
+    }
+
     pub fn recompute_search(&mut self) {
         let hits = search::search(&self.entries, &self.search.query);
         self.search.results = hits
             .iter()
             .map(|h| (h.index, h.matched_description))
             .collect();
-        if self.search.selected >= self.search.results.len() {
-            self.search.selected = self.search.results.len().saturating_sub(1);
+
+        let trimmed = self.search.query.trim();
+        if trimmed != self.search.aur_query {
+            self.search.aur_hits.clear();
+            self.search.aur_query.clear();
+            if self.search.aur_status != AurStatus::Off {
+                self.search.aur_status = AurStatus::Idle;
+            }
+            self.search.query_changed_tick = self.tick;
+        } else {
+            // After a reload: drop AUR rows for anything now installed.
+            let entries = &self.entries;
+            self.search
+                .aur_hits
+                .retain(|h| !entries.iter().any(|e| e.name == h.name));
+        }
+
+        let len = self.search_len();
+        if self.search.selected >= len {
+            self.search.selected = len.saturating_sub(1);
+        }
+    }
+
+    /// Rows in the Search tab: repo/local hits, then AUR hits.
+    pub fn search_len(&self) -> usize {
+        self.search.results.len() + self.search.aur_hits.len()
+    }
+
+    /// The AUR row under the cursor, when the cursor is past the
+    /// repo/local hits.
+    pub fn current_aur(&self) -> Option<&AurPackage> {
+        self.search
+            .selected
+            .checked_sub(self.search.results.len())
+            .and_then(|i| self.search.aur_hits.get(i))
+    }
+
+    /// The query to send to the AUR now, if any: enabled, long enough,
+    /// not already requested, and unchanged for the debounce window.
+    pub fn aur_request_due(&self) -> Option<String> {
+        if self.search.aur_status != AurStatus::Idle {
+            return None;
+        }
+        let q = self.search.query.trim();
+        if q.chars().count() < crate::aur::rpc::MIN_QUERY_LEN {
+            return None;
+        }
+        if self.tick.saturating_sub(self.search.query_changed_tick) < AUR_DEBOUNCE_TICKS {
+            return None;
+        }
+        Some(q.to_string())
+    }
+
+    pub fn mark_aur_requested(&mut self, query: String) {
+        self.search.aur_query = query;
+        self.search.aur_status = AurStatus::Loading;
+    }
+
+    /// Takes a worker reply, ignoring it if the user has since typed
+    /// a different query. Hits are ordered exact name match first,
+    /// then name-prefix matches, then by popularity.
+    pub fn apply_aur_reply(&mut self, reply: AurReply) {
+        if self.search.aur_status == AurStatus::Off || reply.query != self.search.aur_query {
+            return;
+        }
+        match reply.result {
+            Err(_) => {
+                self.search.aur_hits.clear();
+                self.search.aur_status = AurStatus::Unavailable;
+            }
+            Ok(mut hits) => {
+                let q = reply.query.to_lowercase();
+                let entries = &self.entries;
+                hits.retain(|h| {
+                    entries
+                        .binary_search_by(|e| e.name.as_str().cmp(h.name.as_str()))
+                        .is_err()
+                });
+                hits.sort_by(|a, b| {
+                    let rank = |p: &AurPackage| {
+                        let n = p.name.to_lowercase();
+                        if n == q {
+                            0
+                        } else if n.starts_with(&q) {
+                            1
+                        } else {
+                            2
+                        }
+                    };
+                    rank(a)
+                        .cmp(&rank(b))
+                        .then(b.popularity.total_cmp(&a.popularity))
+                        .then(a.name.cmp(&b.name))
+                });
+                hits.truncate(AUR_MAX_HITS);
+                self.search.aur_hits = hits;
+                self.search.aur_status = AurStatus::Ready;
+            }
         }
     }
 
@@ -408,7 +585,12 @@ impl AppState {
                 .results
                 .get(self.search.selected)
                 .map(|&(i, _)| &self.entries[i]),
-            _ => None,
+            Tab::Updates => self
+                .updates
+                .visible
+                .get(self.updates.selected)
+                .map(|&i| &self.entries[i]),
+            Tab::Apps => None,
         }
     }
 }

@@ -128,6 +128,7 @@ mod tests {
             browser: Some("pacpad-definitely-not-a-real-browser".to_string()),
             terminal: None,
             aur_helper: None,
+            aur_search: None,
         };
         let new = NewWebapp {
             name: "Test".to_string(),
@@ -159,6 +160,7 @@ mod tests {
             browser: Some("sh".to_string()),
             terminal: None,
             aur_helper: None,
+            aur_search: None,
         };
         let new = NewWebapp {
             name: "Excalidraw".to_string(),

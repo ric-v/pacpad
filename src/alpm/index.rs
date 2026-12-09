@@ -89,20 +89,16 @@ impl PackageEntry {
             .or_else(|| self.sync.as_ref().map(|s| s.version.as_str()))
     }
 
-    /// A newer version is available in a repo than what's installed.
-    ///
-    /// NOTE: this compares version strings for plain inequality, not
-    /// full pacman `vercmp` (epoch:pkgver-pkgrel ordering, alpha vs.
-    /// numeric segment rules). That's a known simplification -- see
-    /// the plan's Updates tab, which needs real vercmp before this can
-    /// tell "different" apart from "older". Fine for detecting *that*
-    /// an update exists; not for ordering by how far behind.
-    // Consumed by the Updates tab (Phase 2); not yet called from Phase 1's
-    // headless `search` subcommand.
-    #[allow(dead_code)]
+    /// A repo offers a strictly newer version than what's installed,
+    /// by pacman's own `vercmp` ordering (epoch, pkgver, pkgrel). A
+    /// locally newer build (a downgraded repo, a `-git` package built
+    /// from source) is *not* an update, unlike a plain string
+    /// inequality would claim.
     pub fn has_update(&self) -> bool {
         match (&self.local, &self.sync) {
-            (Some(l), Some(s)) => l.version != s.version,
+            (Some(l), Some(s)) => {
+                super::vercmp::vercmp(&s.version, &l.version) == std::cmp::Ordering::Greater
+            }
             _ => false,
         }
     }
@@ -369,6 +365,34 @@ mod tests {
         assert!(htop.is_orphan(&required));
         assert!(!ripgrep.is_orphan(&required)); // explicit, not a dependency at all
         assert!(!eza.is_orphan(&required)); // explicit
+    }
+
+    #[test]
+    fn has_update_uses_vercmp_not_string_inequality() {
+        let idx = load(&cfg()).unwrap();
+        let base = idx.entries.iter().find(|e| e.name == "ripgrep").unwrap();
+        let with = |local: &str, sync: &str| {
+            let mut e = base.clone();
+            e.local.as_mut().unwrap().version = local.to_string();
+            e.sync.as_mut().unwrap().version = sync.to_string();
+            e.has_update()
+        };
+
+        assert!(!with("15.2.0-1", "15.2.0-1"), "same version");
+        assert!(with("15.2.0-1", "15.2.0-2"), "pkgrel bump");
+        assert!(with("14.1.1-1", "15.2.0-1"), "pkgver bump");
+        assert!(with("15.2.0-1", "1:14.0.0-1"), "epoch beats pkgver");
+        assert!(
+            !with("15.2.0-2", "15.2.0-1"),
+            "a locally newer build is a downgrade, not an update"
+        );
+        assert!(!with("1.0", "1.0rc1"), "rc sorts before the release");
+
+        // Foreign (no sync) and not-installed (no local) never count.
+        let htop = idx.entries.iter().find(|e| e.name == "htop").unwrap();
+        let fd = idx.entries.iter().find(|e| e.name == "fd").unwrap();
+        assert!(!htop.has_update());
+        assert!(!fd.has_update());
     }
 
     #[test]

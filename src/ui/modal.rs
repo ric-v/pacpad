@@ -157,9 +157,11 @@ fn title_for(modal: &Modal) -> &'static str {
         Action::Install { .. } => "Install",
         Action::Remove { .. } => "Confirm Removal",
         Action::Reinstall { .. } => "Reinstall",
+        Action::RemoveOrphans { .. } => "Remove Orphans",
         Action::MarkExplicit { .. } => "Mark Explicit",
         Action::MarkDependency { .. } => "Mark as Dependency",
         Action::UpdateSystem => "Update System",
+        Action::Upgrade { .. } => "Update Selected",
         Action::ListFiles { .. } => "List Files",
         Action::OpenUrl { .. } => "Open URL",
     }

@@ -60,6 +60,12 @@ pub enum Action {
     Reinstall {
         packages: Vec<String>,
     },
+    /// Removes every orphan (`pacman -Qdt` semantics, computed by the
+    /// index) by explicit name with `-Rns`, so the confirm modal can
+    /// show the exact list rather than a `$(pacman -Qdtq)` subshell.
+    RemoveOrphans {
+        packages: Vec<String>,
+    },
     MarkExplicit {
         packages: Vec<String>,
     },
@@ -67,6 +73,12 @@ pub enum Action {
         packages: Vec<String>,
     },
     UpdateSystem,
+    /// Upgrades just these packages to the version the (already
+    /// synced) repo databases offer: `pacman -S --needed`. Repo
+    /// packages only -- the Updates tab never lists foreign ones.
+    Upgrade {
+        packages: Vec<String>,
+    },
     ListFiles {
         package: String,
     },
@@ -84,14 +96,16 @@ impl Action {
             Action::Install { packages }
             | Action::Remove { packages, .. }
             | Action::Reinstall { packages }
+            | Action::RemoveOrphans { packages }
             | Action::MarkExplicit { packages }
-            | Action::MarkDependency { packages } => packages,
+            | Action::MarkDependency { packages }
+            | Action::Upgrade { packages } => packages,
             Action::UpdateSystem | Action::ListFiles { .. } | Action::OpenUrl { .. } => &[],
         }
     }
 
     pub fn is_destructive_removal(&self) -> bool {
-        matches!(self, Action::Remove { .. })
+        matches!(self, Action::Remove { .. } | Action::RemoveOrphans { .. })
     }
 }
 
@@ -113,6 +127,9 @@ pub fn plan(action: &Action, aur_helper: Option<&str>) -> PlannedCommand {
             let flag = if *recursive { "-Rns" } else { "-R" };
             PlannedCommand::new("sudo", prefixed_args("pacman", flag, packages))
         }
+        Action::RemoveOrphans { packages } => {
+            PlannedCommand::new("sudo", prefixed_args("pacman", "-Rns", packages))
+        }
         Action::Reinstall { packages } => match aur_helper {
             Some(helper) => PlannedCommand::new(helper, args_with("-S", packages)),
             None => PlannedCommand::new("sudo", prefixed_args("pacman", "-S", packages)),
@@ -129,6 +146,10 @@ pub fn plan(action: &Action, aur_helper: Option<&str>) -> PlannedCommand {
             Some(helper) => PlannedCommand::new(helper, vec!["-Syu".to_string()]),
             None => PlannedCommand::new("sudo", vec!["pacman".to_string(), "-Syu".to_string()]),
         },
+        Action::Upgrade { packages } => PlannedCommand::new(
+            "sudo",
+            prefixed_args_2("pacman", "-S", "--needed", packages),
+        ),
         Action::ListFiles { package } => {
             PlannedCommand::new("pacman", vec!["-Ql".to_string(), package.clone()])
         }
@@ -205,6 +226,18 @@ mod tests {
     }
 
     #[test]
+    fn remove_orphans_is_rns_by_explicit_name_and_never_uses_a_helper() {
+        let action = Action::RemoveOrphans {
+            packages: pkgs(&["libgit2", "oniguruma"]),
+        };
+        let cmd = plan(&action, Some("yay"));
+        assert_eq!(cmd.program, "sudo");
+        assert_eq!(cmd.args, vec!["pacman", "-Rns", "libgit2", "oniguruma"]);
+        assert_eq!(cmd.display, "sudo pacman -Rns libgit2 oniguruma");
+        assert!(action.is_destructive_removal());
+    }
+
+    #[test]
     fn reinstall_is_plain_install_with_same_aur_rule() {
         let action = Action::Reinstall {
             packages: pkgs(&["ripgrep"]),
@@ -241,6 +274,23 @@ mod tests {
         let with_helper = plan(&Action::UpdateSystem, Some("yay"));
         assert_eq!(with_helper.program, "yay");
         assert_eq!(with_helper.args, vec!["-Syu"]);
+    }
+
+    #[test]
+    fn upgrade_selected_is_needed_install_through_pacman_only() {
+        let action = Action::Upgrade {
+            packages: pkgs(&["ripgrep", "zoxide"]),
+        };
+        let cmd = plan(&action, None);
+        assert_eq!(cmd.program, "sudo");
+        assert_eq!(
+            cmd.args,
+            vec!["pacman", "-S", "--needed", "ripgrep", "zoxide"]
+        );
+        assert_eq!(cmd.display, "sudo pacman -S --needed ripgrep zoxide");
+        // Even with a helper detected: these are repo packages.
+        assert_eq!(plan(&action, Some("yay")).program, "sudo");
+        assert!(!action.is_destructive_removal());
     }
 
     #[test]

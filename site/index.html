@@ -205,7 +205,7 @@
 
     <!-- 5 · install -->
     <section id="install" class="sec" data-name="install">
-      <div class="pane" data-title="5 install" data-title-r="rust ≥ 1.82 · build from source">
+      <div class="pane" data-title="5 install" data-title-r="rust ≥ 1.88 · build from source">
         <div class="inst-grid">
           <div class="shell-wrap rv">
             <div class="shell" id="shell" aria-label="Simulated terminal with the pacpad repo checked out. Type help for commands.">
@@ -230,7 +230,7 @@
                 </tbody>
               </table>
             </div>
-            <p class="note rv"><span class="c-m">not packaged yet.</span> An AUR <code>PKGBUILD</code> and release binaries are still to come.</p>
+            <p class="note rv"><span class="c-m">not on the AUR yet.</span> PKGBUILDs live in <code>packaging/</code>, and release binaries arrive with the first tagged release.</p>
           </div>
         </div>
       </div>
@@ -290,7 +290,7 @@
           <div class="qa rv"><button type="button" class="q" aria-expanded="false"><span class="ar">▸</span> Will it touch launchers I made some other way?</button><div class="a"><div><p>No. It only lists, edits and removes <code>.desktop</code> files carrying its own <code>X-PacPad-Managed=true</code> marker, named <code>pacpad-&lt;name&gt;.desktop</code>.</p></div></div></div>
           <div class="qa rv"><button type="button" class="q" aria-expanded="false"><span class="ar">▸</span> Do I need omarchy?</button><div class="a"><div><p>No. It's built in that spirit, but any Arch or Arch-based system with pacman works. Webapps need a Chromium-family browser because they use <code>--app</code> mode, which Firefox doesn't have.</p></div></div></div>
           <div class="qa rv"><button type="button" class="q" aria-expanded="false"><span class="ar">▸</span> Where does it keep its config?</button><div class="a"><div><p><code>~/.config/pacpad/config.toml</code>, and every key is optional: <code>browser</code>, <code>terminal</code> and <code>aur_helper</code>. The package index cache lives in <code>~/.cache/pacpad/index.bin</code>.</p></div></div></div>
-          <div class="qa rv"><button type="button" class="q" aria-expanded="false"><span class="ar">▸</span> What does the Updates tab do today?</button><div class="a"><div><p>It's a placeholder. The version-by-version list of pending updates is still to come. Pressing <kbd>u</kbd> on the Installed tab runs a full system update now.</p></div></div></div>
+          <div class="qa rv"><button type="button" class="q" aria-expanded="false"><span class="ar">▸</span> What does the Updates tab do?</button><div class="a"><div><p>It lists installed repo packages with a newer version in your sync databases, old and new side by side, compared the way pacman's own <code>vercmp</code> does. Select some and press <kbd>Enter</kbd> to update just those, or <kbd>u</kbd> for a full system update. <code>pacpad updates</code> prints the same list for scripts and status bars.</p></div></div></div>
           <div class="qa rv"><button type="button" class="q" aria-expanded="false"><span class="ar">▸</span> How small can my terminal be?</button><div class="a"><div><p>60 columns by 12 rows. Below that, pacpad asks you to make the window bigger instead of drawing a broken layout.</p></div></div></div>
         </div>
       </div>

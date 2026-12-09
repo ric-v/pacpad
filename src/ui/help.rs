@@ -37,6 +37,7 @@ const SECTIONS: &[Section] = &[
             ("e / D", "mark explicit / as dependency"),
             ("u", "update system"),
             ("f / o", "list files / open URL"),
+            ("O", "remove all orphans (pacman -Rns)"),
         ],
     },
     Section {
@@ -47,6 +48,15 @@ const SECTIONS: &[Section] = &[
             ("space", "select"),
             ("enter", "install"),
             ("esc", "clear query"),
+        ],
+    },
+    Section {
+        title: "Updates",
+        bindings: &[
+            ("↑↓ / jk", "move"),
+            ("space", "select"),
+            ("enter", "update selected (pacman -S --needed)"),
+            ("u", "update system"),
         ],
     },
     Section {

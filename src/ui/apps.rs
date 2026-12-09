@@ -98,13 +98,13 @@ fn render_empty(frame: &mut Frame, area: Rect, tick: u64) {
 /// off-by-one wrong.
 fn walk_position(tick: u64, track: u16) -> (u16, bool) {
     if track <= 1 {
-        return (0, tick % 2 == 0);
+        return (0, tick.is_multiple_of(2));
     }
     let span = (track - 1) as u64;
     let period = span * 2;
     let phase = tick % period;
     let pos = if phase <= span { phase } else { period - phase };
-    (pos as u16, tick % 2 == 0)
+    (pos as u16, tick.is_multiple_of(2))
 }
 
 /// Renders each section as its own full-width label line followed by
@@ -150,13 +150,7 @@ fn render_table(frame: &mut Frame, area: Rect, state: &AppState) {
         i += 1;
         let highlight = (state.apps.selected >= state.apps.webapps.len())
             .then(|| state.apps.selected - state.apps.webapps.len());
-        render_entries_table(
-            frame,
-            rows[i],
-            &state.apps.tuiapps,
-            highlight,
-            theme::RED,
-        );
+        render_entries_table(frame, rows[i], &state.apps.tuiapps, highlight, theme::RED);
     }
 }
 

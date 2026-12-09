@@ -6,7 +6,7 @@
 //! launcher (see the README/Phase 6 smoke test).
 
 use std::path::{Path, PathBuf};
-use std::process::{Command as OsCommand, Stdio};
+use std::process::{Command as OsCommand, ExitCode, Stdio};
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
@@ -41,6 +41,11 @@ pub struct Cli {
     /// changes nothing pacpad would need to undo.
     #[arg(long, global = true)]
     pub dry_run: bool,
+
+    /// Don't query the AUR from the Search tab (also `aur_search =
+    /// false` in config.toml).
+    #[arg(long, global = true)]
+    pub no_aur: bool,
 }
 
 #[derive(Subcommand)]
@@ -51,6 +56,23 @@ pub enum Command {
         /// Show every match instead of the top few.
         #[arg(long)]
         all: bool,
+    },
+    /// List installed packages with a newer version in the repos.
+    ///
+    /// One `name old -> new` per line. Exits 0 when there are updates
+    /// and 2 when there are none, for scripts and status bars. Only as
+    /// fresh as the last `pacman -Sy`, like `pacman -Qu`.
+    Updates {
+        /// Print only the number of available updates.
+        #[arg(long)]
+        count: bool,
+    },
+    /// Show one package's version, repo, description, URL, reason and sizes.
+    Info { package: String },
+    /// Print installed package names, one per line, for piping.
+    List {
+        #[command(flatten)]
+        filter: ListFilter,
     },
     /// Manage pacpad-created webapp launchers.
     Webapp {
@@ -63,6 +85,27 @@ pub enum Command {
         action: TuiCommand,
     },
 }
+
+#[derive(clap::Args)]
+#[group(multiple = false)]
+pub struct ListFilter {
+    /// Only explicitly installed packages (pacman -Qe).
+    #[arg(long)]
+    explicit: bool,
+    /// Only packages installed as dependencies (pacman -Qd).
+    #[arg(long)]
+    deps: bool,
+    /// Only packages in no configured repo, e.g. from the AUR (pacman -Qm).
+    #[arg(long)]
+    foreign: bool,
+    /// Only dependencies nothing requires any more (pacman -Qdt).
+    #[arg(long)]
+    orphans: bool,
+}
+
+/// Exit status of `pacpad updates` when nothing is out of date --
+/// distinct from 1, which is what any error exits with.
+const EXIT_NO_UPDATES: u8 = 2;
 
 #[derive(Subcommand)]
 pub enum WebappCommand {
@@ -100,16 +143,124 @@ pub enum TuiCommand {
     List,
 }
 
-pub fn run(cli: Cli) -> anyhow::Result<()> {
+pub fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     match cli.command {
-        Some(Command::Search { query, all }) => run_search(&cli.pacman_conf, &query, all),
-        Some(Command::Webapp { action }) => run_webapp_command(action, cli.dry_run),
-        Some(Command::Tui { action }) => run_tui_command(action, cli.dry_run),
-        None => run_tui(&cli.pacman_conf, cli.dry_run),
+        Some(Command::Updates { count }) => return run_updates(&cli.pacman_conf, count),
+        Some(Command::Info { package }) => run_info(&cli.pacman_conf, &package)?,
+        Some(Command::List { filter }) => run_list(&cli.pacman_conf, &filter)?,
+        Some(Command::Search { query, all }) => run_search(&cli.pacman_conf, &query, all)?,
+        Some(Command::Webapp { action }) => run_webapp_command(action, cli.dry_run)?,
+        Some(Command::Tui { action }) => run_tui_command(action, cli.dry_run)?,
+        None => run_tui(&cli.pacman_conf, cli.dry_run, cli.no_aur)?,
     }
+    Ok(ExitCode::SUCCESS)
 }
 
-fn run_tui(pacman_conf: &Path, dry_run: bool) -> anyhow::Result<()> {
+fn load_index(pacman_conf: &Path) -> anyhow::Result<alpm::PackageIndex> {
+    let cfg = PacmanConfig::load(pacman_conf)?;
+    alpm::load_cached(&cfg, &cache_dir().join("index.bin"))
+}
+
+fn run_updates(pacman_conf: &Path, count_only: bool) -> anyhow::Result<ExitCode> {
+    let index = load_index(pacman_conf)?;
+    let updates: Vec<_> = index.entries.iter().filter(|e| e.has_update()).collect();
+
+    if count_only {
+        println!("{}", updates.len());
+    } else {
+        for e in &updates {
+            if let (Some(l), Some(s)) = (&e.local, &e.sync) {
+                println!("{} {} -> {}", e.name, l.version, s.version);
+            }
+        }
+    }
+    Ok(if updates.is_empty() {
+        ExitCode::from(EXIT_NO_UPDATES)
+    } else {
+        ExitCode::SUCCESS
+    })
+}
+
+fn run_list(pacman_conf: &Path, filter: &ListFilter) -> anyhow::Result<()> {
+    use crate::alpm::InstallReason;
+    let index = load_index(pacman_conf)?;
+    let required = index.required_names();
+    for e in &index.entries {
+        let keep = if filter.explicit {
+            e.reason() == Some(InstallReason::Explicit)
+        } else if filter.deps {
+            e.reason() == Some(InstallReason::Dependency)
+        } else if filter.foreign {
+            e.is_foreign()
+        } else if filter.orphans {
+            e.is_orphan(&required)
+        } else {
+            e.is_installed()
+        };
+        if keep {
+            println!("{}", e.name);
+        }
+    }
+    Ok(())
+}
+
+fn run_info(pacman_conf: &Path, package: &str) -> anyhow::Result<()> {
+    use crate::alpm::InstallReason;
+    use crate::ui::format_size;
+
+    let index = load_index(pacman_conf)?;
+    let e = index
+        .entries
+        .iter()
+        .find(|e| e.name == package)
+        .ok_or_else(|| anyhow::anyhow!("package {package:?} not found"))?;
+
+    let field = |label: &str, value: &str| println!("{label:<16}: {value}");
+    field("Name", &e.name);
+    field("Version", e.version().unwrap_or("?"));
+    if e.has_update() {
+        if let Some(s) = &e.sync {
+            field("Update", &format!("{} available", s.version));
+        }
+    }
+    field(
+        "Repository",
+        match e.repo() {
+            Some(r) => r,
+            None if e.is_foreign() => "foreign (not in any configured repo)",
+            None => "-",
+        },
+    );
+    field("Description", e.description());
+    let url = e
+        .local
+        .as_ref()
+        .and_then(|l| l.url.as_deref())
+        .or_else(|| e.sync.as_ref().and_then(|s| s.url.as_deref()))
+        .unwrap_or("-");
+    field("URL", url);
+    let required = index.required_names();
+    let reason = match e.reason() {
+        None => "not installed".to_string(),
+        Some(InstallReason::Explicit) => "explicitly installed".to_string(),
+        Some(InstallReason::Dependency) if e.is_orphan(&required) => {
+            "installed as a dependency (orphan: nothing requires it)".to_string()
+        }
+        Some(InstallReason::Dependency) => "installed as a dependency".to_string(),
+    };
+    field("Install Reason", &reason);
+    if let Some(l) = &e.local {
+        field("Installed Size", &format_size(l.installed_size));
+    } else if let Some(s) = &e.sync {
+        field("Installed Size", &format_size(s.installed_size));
+    }
+    if let Some(s) = &e.sync {
+        field("Download Size", &format_size(s.download_size));
+    }
+    Ok(())
+}
+
+fn run_tui(pacman_conf: &Path, dry_run: bool, no_aur: bool) -> anyhow::Result<()> {
     let cfg = PacmanConfig::load(pacman_conf)?;
     let cache_path = cache_dir().join("index.bin");
     let index = alpm::load_cached(&cfg, &cache_path)?;
@@ -129,6 +280,15 @@ fn run_tui(pacman_conf: &Path, dry_run: bool) -> anyhow::Result<()> {
     let apps_dir = crate::xdg::applications_dir();
     state.apps.reload(&apps_dir);
 
+    // AUR search runs on its own thread; the loop below only ever
+    // hands it a query and polls for replies, never waits on it.
+    let aur_worker = (!no_aur && launcher_config.aur_search != Some(false)).then(|| {
+        crate::aur::worker::AurWorker::spawn(crate::aur::rpc::Cache::new(cache_dir().join("aur")))
+    });
+    if aur_worker.is_some() {
+        state.search.aur_status = app::state::AurStatus::Idle;
+    }
+
     let mut guard = TerminalGuard::enter()?;
 
     // The embedded pty for whatever package transaction is currently
@@ -144,6 +304,16 @@ fn run_tui(pacman_conf: &Path, dry_run: bool) -> anyhow::Result<()> {
         if let Some(session) = pty.as_mut() {
             session.poll_exit();
             state.running = Some(session.snapshot());
+        }
+
+        if let Some(worker) = &aur_worker {
+            while let Some(reply) = worker.try_recv() {
+                state.apply_aur_reply(reply);
+            }
+            if let Some(query) = state.aur_request_due() {
+                worker.request(query.clone());
+                state.mark_aur_requested(query);
+            }
         }
 
         guard
@@ -327,9 +497,7 @@ fn launch_detached(exec: &str) {
 }
 
 fn run_search(pacman_conf: &Path, query: &str, all: bool) -> anyhow::Result<()> {
-    let cfg = PacmanConfig::load(pacman_conf)?;
-    let cache_path = cache_dir().join("index.bin");
-    let index = alpm::load_cached(&cfg, &cache_path)?;
+    let index = load_index(pacman_conf)?;
 
     let hits = alpm::search(&index.entries, query);
     let limit = if all { hits.len() } else { 20.min(hits.len()) };

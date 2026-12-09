@@ -10,12 +10,23 @@ all from one ratatui TUI.
   default, fuzzy search across every configured repo, and a dedicated tab for
   pacpad-managed launchers (the one thing omarchy's own scripts don't give you
   a way to browse or remove).
+- **Updates tab** — installed repo packages with a newer version in the sync
+  databases, compared with a port of pacman's own `vercmp` (epochs, pkgrel,
+  pre-release suffixes), so a locally newer build never shows as an update.
+  Multi-select and press `Enter` to update just those (`pacman -S --needed`),
+  or `u` for a full system update. Like `pacman -Qu`, it's only as fresh as your
+  last database sync.
 - **Package actions** — install, remove, reinstall, mark explicit/dependency,
-  system update, list files, open upstream URL — every one shows the literal
+  system update, remove all orphans (`O` on the Installed tab), list files,
+  open upstream URL — every one shows the literal
   command in a confirm modal before running anything, with protected packages
   (`pacman`, `glibc`, the `base` group, ...) requiring a typed confirmation.
 - **AUR-aware** — detects `yay`/`paru` and delegates automatically for foreign
-  packages; a configured helper is respected if it's actually installed.
+  packages; a configured helper is respected if it's actually installed. The
+  Search tab also queries the AUR web API (on a background thread, cached for
+  10 minutes) and lists AUR-only hits under the repo hits, with votes and
+  popularity in the detail pane. Turn that off with `--no-aur` or
+  `aur_search = false` in `~/.config/pacpad/config.toml`.
 - **Webapp & TUI-app launchers** — `.desktop` entries pacpad creates (and only
   pacpad's own entries) can be listed and removed again from the Apps tab.
   Browser and terminal resolution both fall back sanely across whatever's
@@ -33,6 +44,10 @@ all from one ratatui TUI.
 ```
 pacpad                                    # launch the TUI
 pacpad search <query>                     # headless search
+pacpad updates                            # "name old -> new" lines; exit 0 if any, 2 if none
+pacpad updates --count                    # just the number, for status bars
+pacpad info <pkg>                         # version, repo, description, URL, reason, sizes
+pacpad list [--explicit|--deps|--foreign|--orphans]   # names, one per line
 pacpad webapp add <name> <url>            # create a webapp launcher
 pacpad tui add <name> <command>           # create a TUI-app launcher
 pacpad --dry-run <...>                    # print the command, run nothing
@@ -47,13 +62,23 @@ reference, `q`/`Ctrl+C` to quit.
 cargo build --release
 ```
 
-Requires a Rust toolchain (edition 2021, `rust-version = "1.82"` per `Cargo.toml`)
+Requires a Rust toolchain (edition 2021, `rust-version = "1.88"` per `Cargo.toml`)
 and a recent `pacman`.
+
+Or, once a `v*` release is tagged, with the PKGBUILDs in `packaging/`:
+
+```
+cd packaging/pacpad && makepkg -si        # builds from the tagged source
+cd packaging/pacpad-bin && makepkg -si    # repackages the release binary
+```
+
+Pushing a `v*` tag runs `.github/workflows/release.yml`, which attaches an
+x86_64 binary and its sha256 to a GitHub release. Every push runs
+`.github/workflows/ci.yml` (fmt, clippy, tests on 1.88 and stable).
 
 ## Status
 
-Under active development. Packaging (AUR `PKGBUILD`, CI, release binaries) is
-still to come.
+Under active development. Not yet published to the AUR.
 
 ## Website
 

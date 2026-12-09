@@ -1,11 +1,11 @@
-//! Everything AUR-specific. For now that's just helper detection --
-//! txn/plan.rs, app::actions, and launcher::webapp/tuiapp all treat
+//! Everything AUR-specific: detecting which helper to delegate
+//! installs to (`helper`), searching the AUR's web API (`rpc`), and
+//! running those searches off the UI thread (`worker`).
+//!
+//! txn/plan.rs, app::actions, and launcher::webapp/tuiapp still treat
 //! "an AUR helper" as an opaque `Option<&str>` binary name they
-//! delegate to, never touching AUR concepts directly. Search across
-//! the AUR itself (`aurweb`'s RPC, for surfacing not-yet-installed AUR
-//! packages) is deliberately out of scope here -- pacpad only ever
-//! knows about local + configured-repo packages until that's built,
-//! so "AUR" today means "installed, but absent from every configured
-//! repo" (`PackageEntry::is_foreign`), not a live AUR search result.
+//! delegate to -- pacpad never builds AUR packages itself.
 
 pub mod helper;
+pub mod rpc;
+pub mod worker;

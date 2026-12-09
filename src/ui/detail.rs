@@ -118,6 +118,60 @@ pub fn render(frame: &mut Frame, area: Rect, entry: Option<&PackageEntry>) {
     frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
 }
 
+/// Detail pane for an AUR search hit: there's no local or sync record
+/// for it, only what the AUR RPC returned.
+pub fn render_aur(frame: &mut Frame, area: Rect, pkg: &crate::aur::rpc::AurPackage) {
+    let block = Block::default()
+        .borders(Borders::LEFT)
+        .border_style(Style::default().fg(theme::BORDER));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+
+    let mut lines: Vec<Line> = vec![
+        Line::from(vec![
+            Span::styled(
+                format!(" {}", pkg.name),
+                Style::default().fg(theme::FG).add_modifier(Modifier::BOLD),
+            ),
+            Span::raw(" "),
+            Span::styled(pkg.version.clone(), Style::default().fg(theme::FG_DIM)),
+        ]),
+        Line::styled(" [aur]", Style::default().fg(theme::AMBER)),
+        Line::default(),
+    ];
+    if let Some(desc) = pkg.description.as_deref().filter(|d| !d.is_empty()) {
+        lines.push(Line::styled(
+            format!(" {desc}"),
+            Style::default().fg(theme::FG_DIM),
+        ));
+        lines.push(Line::default());
+    }
+    meta_row(&mut lines, "VOTES", &pkg.num_votes.to_string());
+    meta_row(&mut lines, "POPULARITY", &format!("{:.2}", pkg.popularity));
+    match pkg.maintainer.as_deref() {
+        Some(m) => meta_row(&mut lines, "MAINTAINER", m),
+        None => meta_row_colored(&mut lines, "MAINTAINER", "orphaned", theme::AMBER),
+    }
+    if let Some(when) = pkg.out_of_date {
+        meta_row_colored(
+            &mut lines,
+            "OUT OF DATE",
+            &format!("since {}", format_date(when)),
+            theme::RED,
+        );
+    }
+    if let Some(url) = pkg.url.as_deref() {
+        meta_row_colored(&mut lines, "UPSTREAM", url, theme::ACCENT);
+    }
+    lines.push(Line::default());
+    lines.push(Line::styled(
+        " Built from source by your AUR helper. Review the PKGBUILD.",
+        Style::default().fg(theme::FG_FAINT),
+    ));
+
+    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
+}
+
 /// The Apps tab's detail pane: same visual language as [`render`]
 /// (name/badge header, a meta table, a bordered command block) but for
 /// a pacpad-managed launcher rather than a package.
@@ -228,7 +282,7 @@ fn installed_or_download_size(entry: &PackageEntry) -> u64 {
         .unwrap_or(0)
 }
 
-pub(super) fn format_size(bytes: u64) -> String {
+pub(crate) fn format_size(bytes: u64) -> String {
     const UNITS: [&str; 4] = ["B", "KB", "MB", "GB"];
     let mut size = bytes as f64;
     let mut unit = 0;

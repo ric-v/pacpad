@@ -42,6 +42,12 @@ pub enum Action {
     RequestMarkExplicit,
     RequestMarkDependency,
     RequestUpdateSystem,
+    /// Installed tab: remove every orphan in one `pacman -Rns`, via
+    /// the confirm modal (and the protected-package guard).
+    RequestRemoveOrphans,
+    /// Updates tab: upgrade the checked packages (or the current row)
+    /// via `pacman -S --needed`, through the confirm modal.
+    RequestUpgradeSelected,
     /// These two skip the confirm modal (non-destructive) and go
     /// straight to `state.execute`.
     RequestListFiles,
@@ -140,6 +146,10 @@ pub fn apply(state: &mut AppState, action: Action) {
             packages: targets,
         }),
         Action::RequestUpdateSystem => open_modal(state, |_| txn::Action::UpdateSystem),
+        Action::RequestRemoveOrphans => request_remove_orphans(state),
+        Action::RequestUpgradeSelected => {
+            open_modal(state, |targets| txn::Action::Upgrade { packages: targets })
+        }
 
         Action::RequestListFiles => {
             if let Some(entry) = state.current_entry() {
@@ -347,18 +357,48 @@ fn entry_url(entry: &crate::alpm::index::PackageEntry) -> Option<String> {
 /// -- or does nothing if there's genuinely nothing to act on.
 fn open_modal(state: &mut AppState, build: impl FnOnce(Vec<String>) -> txn::Action) {
     let targets = state.action_targets();
-    let action = build(targets.clone());
+    let action = build(targets);
+    open_modal_for(state, action);
+}
 
+/// Every orphan on the system, regardless of filter or selection --
+/// refused with a banner rather than an empty modal when there are
+/// none.
+fn request_remove_orphans(state: &mut AppState) {
+    let packages: Vec<String> = state
+        .entries
+        .iter()
+        .filter(|e| e.is_orphan(&state.required_names))
+        .map(|e| e.name.clone())
+        .collect();
+    if packages.is_empty() {
+        state.set_last_result("no orphans to remove".to_string());
+        return;
+    }
+    open_modal_for(state, txn::Action::RemoveOrphans { packages });
+}
+
+fn open_modal_for(state: &mut AppState, action: txn::Action) {
     if action.packages().is_empty() && !matches!(action, txn::Action::UpdateSystem) {
         return;
     }
 
-    let target_entries = state.resolve(&targets);
+    let target_entries = state.resolve(action.packages());
 
+    // A target in no repo -- installed-but-foreign, or an AUR search
+    // hit that isn't in the index at all -- can only come from a
+    // helper.
     let needs_aur = matches!(
         action,
         txn::Action::Install { .. } | txn::Action::Reinstall { .. }
-    ) && target_entries.iter().any(|e| e.repo().is_none());
+    ) && (target_entries.len() < action.packages().len()
+        || target_entries.iter().any(|e| e.repo().is_none()));
+    if needs_aur && state.aur_helper.is_none() {
+        state.set_last_result(
+            "error: AUR packages need an AUR helper (install yay or paru)".to_string(),
+        );
+        return;
+    }
     let use_helper = match &action {
         txn::Action::UpdateSystem => state.aur_helper.as_deref(),
         _ if needs_aur => state.aur_helper.as_deref(),
@@ -408,14 +448,17 @@ fn move_selection(state: &mut AppState, delta: i32) {
             state.installed.selected = clamp_move(state.installed.selected, delta, len);
         }
         Tab::Search => {
-            let len = state.search.results.len();
+            let len = state.search_len();
             state.search.selected = clamp_move(state.search.selected, delta, len);
         }
         Tab::Apps => {
             let len = state.apps.len();
             state.apps.selected = clamp_move(state.apps.selected, delta, len);
         }
-        Tab::Updates => {}
+        Tab::Updates => {
+            let len = state.updates.visible.len();
+            state.updates.selected = clamp_move(state.updates.selected, delta, len);
+        }
     }
 }
 
@@ -428,14 +471,19 @@ fn clamp_move(current: usize, delta: i32, len: usize) -> usize {
 }
 
 fn toggle_select_current(state: &mut AppState) {
-    let Some(entry) = state.current_entry() else {
-        return;
+    let name = match (state.current_entry(), state.tab) {
+        (Some(entry), _) => entry.name.clone(),
+        (None, Tab::Search) => match state.current_aur() {
+            Some(p) => p.name.clone(),
+            None => return,
+        },
+        (None, _) => return,
     };
-    let name = entry.name.clone();
     let set = match state.tab {
         Tab::Installed => &mut state.installed.checked,
         Tab::Search => &mut state.search.checked,
-        Tab::Apps | Tab::Updates => return,
+        Tab::Updates => &mut state.updates.checked,
+        Tab::Apps => return,
     };
     if !set.remove(&name) {
         set.insert(name);
@@ -461,7 +509,7 @@ fn cycle_sort(state: &mut AppState) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::alpm::index::PackageIndex;
     use crate::alpm::local::read_local_db;
@@ -783,6 +831,314 @@ mod tests {
         let mut s = state();
         s.tab = Tab::Apps;
         apply(&mut s, Action::RequestRemove);
+        assert!(s.modal.is_none());
+    }
+
+    // -- AUR search --------------------------------------------------
+
+    fn aur_reply(query: &str) -> crate::aur::worker::AurReply {
+        crate::aur::worker::AurReply {
+            query: query.to_string(),
+            result: Ok(crate::aur::rpc::parse_response(crate::aur::rpc::tests::SAMPLE).unwrap()),
+        }
+    }
+
+    /// The `updates` fixture (which has yay-bin installed as foreign)
+    /// with AUR lookups switched on, on the Search tab.
+    fn aur_state(helper: Option<&str>) -> AppState {
+        let mut s = updates_state();
+        s.aur_helper = helper.map(str::to_string);
+        s.tab = Tab::Search;
+        s.search.aur_status = crate::app::state::AurStatus::Idle;
+        s
+    }
+
+    fn type_query(s: &mut AppState, q: &str) {
+        for c in q.chars() {
+            apply(s, Action::SearchInsertChar(c));
+        }
+    }
+
+    #[test]
+    fn aur_requests_wait_for_the_debounce_and_a_long_enough_query() {
+        use crate::app::state::AUR_DEBOUNCE_TICKS;
+        let mut s = aur_state(None);
+        type_query(&mut s, "y");
+        s.tick += AUR_DEBOUNCE_TICKS;
+        assert_eq!(s.aur_request_due(), None, "one character is too short");
+
+        type_query(&mut s, "ay");
+        assert_eq!(s.aur_request_due(), None, "still typing");
+        s.tick += AUR_DEBOUNCE_TICKS;
+        assert_eq!(s.aur_request_due().as_deref(), Some("yay"));
+
+        s.mark_aur_requested("yay".to_string());
+        assert_eq!(s.aur_request_due(), None, "already in flight");
+    }
+
+    #[test]
+    fn aur_lookups_never_fire_when_off() {
+        let mut s = updates_state(); // AurStatus::Off, as every test state
+        s.tab = Tab::Search;
+        type_query(&mut s, "yay");
+        s.tick += 100;
+        assert_eq!(s.aur_request_due(), None);
+        s.search.aur_query = "yay".to_string();
+        s.apply_aur_reply(aur_reply("yay"));
+        assert!(s.search.aur_hits.is_empty());
+    }
+
+    #[test]
+    fn aur_hits_merge_under_repo_hits_without_duplicates() {
+        let mut s = aur_state(None);
+        type_query(&mut s, "yay");
+        s.mark_aur_requested("yay".to_string());
+        s.apply_aur_reply(aur_reply("yay"));
+
+        let names: Vec<&str> = s.search.aur_hits.iter().map(|p| p.name.as_str()).collect();
+        // yay-bin is already installed (foreign), so it's listed once,
+        // above, from the local db. Exact match first, then by
+        // popularity.
+        assert_eq!(names, vec!["yay", "yay-git", "yay-git-orphan"]);
+        assert_eq!(s.search.aur_status, crate::app::state::AurStatus::Ready);
+        assert_eq!(s.search.results.len(), 1);
+        assert_eq!(s.search_len(), 4);
+
+        // Cursor past the repo hits lands on AUR rows.
+        assert!(s.current_aur().is_none());
+        apply(&mut s, Action::MoveDown);
+        assert_eq!(s.current_aur().unwrap().name, "yay");
+        assert!(s.current_entry().is_none());
+        for _ in 0..10 {
+            apply(&mut s, Action::MoveDown);
+        }
+        assert_eq!(s.current_aur().unwrap().name, "yay-git-orphan");
+    }
+
+    #[test]
+    fn a_reply_for_a_query_the_user_typed_past_is_dropped() {
+        let mut s = aur_state(None);
+        type_query(&mut s, "yay");
+        s.mark_aur_requested("yay".to_string());
+        type_query(&mut s, "x"); // now "yayx"
+        s.apply_aur_reply(aur_reply("yay"));
+        assert!(s.search.aur_hits.is_empty());
+        assert_eq!(s.search.aur_status, crate::app::state::AurStatus::Idle);
+    }
+
+    #[test]
+    fn a_failed_lookup_marks_the_aur_unavailable() {
+        let mut s = aur_state(None);
+        type_query(&mut s, "yay");
+        s.mark_aur_requested("yay".to_string());
+        s.apply_aur_reply(crate::aur::worker::AurReply {
+            query: "yay".to_string(),
+            result: Err("timed out".to_string()),
+        });
+        assert_eq!(
+            s.search.aur_status,
+            crate::app::state::AurStatus::Unavailable
+        );
+        assert_eq!(s.search_len(), 1, "repo hits are unaffected");
+    }
+
+    #[test]
+    fn installing_an_aur_hit_delegates_to_the_helper() {
+        let mut s = aur_state(Some("paru"));
+        type_query(&mut s, "yay");
+        s.mark_aur_requested("yay".to_string());
+        s.apply_aur_reply(aur_reply("yay"));
+        apply(&mut s, Action::MoveDown); // yay (AUR)
+        apply(&mut s, Action::RequestInstall);
+        let modal = s.modal.as_ref().expect("confirm modal");
+        assert_eq!(modal.command.display, "paru -S yay");
+    }
+
+    #[test]
+    fn multi_selecting_repo_and_aur_hits_goes_through_the_helper() {
+        let mut s = aur_state(Some("yay"));
+        type_query(&mut s, "yay");
+        s.mark_aur_requested("yay".to_string());
+        s.apply_aur_reply(aur_reply("yay"));
+        apply(&mut s, Action::MoveDown);
+        apply(&mut s, Action::MoveDown); // yay-git
+        apply(&mut s, Action::ToggleSelectCurrent);
+        assert!(s.search.checked.contains("yay-git"));
+        apply(&mut s, Action::RequestInstall);
+        assert_eq!(s.modal.as_ref().unwrap().command.display, "yay -S yay-git");
+    }
+
+    #[test]
+    fn installing_an_aur_hit_without_a_helper_is_refused_with_a_message() {
+        let mut s = aur_state(None);
+        type_query(&mut s, "yay");
+        s.mark_aur_requested("yay".to_string());
+        s.apply_aur_reply(aur_reply("yay"));
+        apply(&mut s, Action::MoveDown);
+        apply(&mut s, Action::RequestInstall);
+        assert!(s.modal.is_none());
+        assert!(s
+            .last_result
+            .as_deref()
+            .unwrap()
+            .contains("need an AUR helper"));
+    }
+
+    // -- Clean orphans -----------------------------------------------
+
+    #[test]
+    fn remove_orphans_targets_every_orphan_regardless_of_selection() {
+        let mut s = updates_state(); // libgit2 and oniguruma are orphans
+        s.tab = Tab::Installed;
+        s.installed.checked.insert("eza".to_string());
+        select_by_name(&mut s, "ripgrep");
+        apply(&mut s, Action::RequestRemoveOrphans);
+
+        let modal = s.modal.as_ref().expect("modal opens");
+        assert!(!modal.is_guarded());
+        assert_eq!(
+            modal.command.args,
+            vec!["pacman", "-Rns", "libgit2", "oniguruma"]
+        );
+        assert_eq!(
+            modal.action.packages(),
+            &["libgit2".to_string(), "oniguruma".to_string()]
+        );
+        apply(&mut s, Action::ModalConfirm);
+        assert_eq!(
+            s.execute.unwrap().display,
+            "sudo pacman -Rns libgit2 oniguruma"
+        );
+    }
+
+    #[test]
+    fn remove_orphans_with_none_is_refused_with_a_banner() {
+        let index = PackageIndex::build(vec![], vec![]);
+        let mut s = AppState::new(index, None);
+        s.entries = vec![protected_entry("glibc")]; // explicit, not an orphan
+        s.required_names = Default::default();
+        apply(&mut s, Action::RequestRemoveOrphans);
+        assert!(s.modal.is_none());
+        assert!(s.execute.is_none());
+        assert_eq!(s.last_result.as_deref(), Some("no orphans to remove"));
+    }
+
+    #[test]
+    fn remove_orphans_still_needs_typed_confirmation_for_a_protected_orphan() {
+        let index = PackageIndex::build(vec![], vec![]);
+        let mut s = AppState::new(index, None);
+        let mut sudo = protected_entry("sudo");
+        sudo.local.as_mut().unwrap().reason = crate::alpm::local::InstallReason::Dependency;
+        let mut libfoo = protected_entry("libfoo");
+        libfoo.local.as_mut().unwrap().reason = crate::alpm::local::InstallReason::Dependency;
+        s.entries = vec![libfoo, sudo];
+        s.required_names = Default::default();
+        s.recompute_installed();
+
+        apply(&mut s, Action::RequestRemoveOrphans);
+        let modal = s.modal.as_ref().unwrap();
+        assert_eq!(modal.command.args, vec!["pacman", "-Rns", "libfoo", "sudo"]);
+        assert!(modal.is_guarded());
+        assert_eq!(modal.guard_reasons[0].0, "sudo");
+
+        apply(&mut s, Action::ModalConfirm);
+        assert!(s.execute.is_none(), "plain Enter must not confirm");
+        for c in "REMOVE".chars() {
+            apply(&mut s, Action::ModalTypeChar(c));
+        }
+        apply(&mut s, Action::ModalConfirm);
+        assert!(s.execute.is_some());
+    }
+
+    // -- Updates tab -------------------------------------------------
+
+    /// The `updates` fixture: ripgrep, zoxide (epoch bump) and less
+    /// are behind their repo versions; bat is locally *newer*; yay-bin
+    /// is foreign.
+    pub(crate) fn updates_state() -> AppState {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/updates");
+        let locals = read_local_db(&root.join("local")).unwrap();
+        let mut syncs = read_sync_db(&root.join("sync/core.db"), "core").unwrap();
+        syncs.extend(read_sync_db(&root.join("sync/extra.db"), "extra").unwrap());
+        AppState::new(PackageIndex::build(locals, syncs), None)
+    }
+
+    fn update_names(s: &AppState) -> Vec<&str> {
+        s.updates
+            .visible
+            .iter()
+            .map(|&i| s.entries[i].name.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn updates_lists_only_strictly_newer_repo_versions_sorted_by_name() {
+        let s = updates_state();
+        // Not bat (local is newer), not eza (equal), not yay-bin
+        // (foreign), not fd (not installed).
+        assert_eq!(update_names(&s), vec!["less", "ripgrep", "zoxide"]);
+    }
+
+    #[test]
+    fn updates_enter_on_the_current_row_plans_a_needed_install() {
+        let mut s = updates_state();
+        s.tab = Tab::Updates;
+        apply(&mut s, Action::MoveDown); // ripgrep
+        apply(&mut s, Action::RequestUpgradeSelected);
+        let modal = s.modal.as_ref().expect("confirm modal opens");
+        assert!(!modal.is_guarded());
+        assert_eq!(modal.command.program, "sudo");
+        assert_eq!(
+            modal.command.args,
+            vec!["pacman", "-S", "--needed", "ripgrep"]
+        );
+        assert!(s.execute.is_none(), "nothing runs before confirm");
+    }
+
+    #[test]
+    fn updates_multi_select_targets_every_checked_row_in_name_order() {
+        let mut s = updates_state();
+        s.tab = Tab::Updates;
+        apply(&mut s, Action::MoveDown);
+        apply(&mut s, Action::MoveDown); // zoxide
+        apply(&mut s, Action::ToggleSelectCurrent);
+        apply(&mut s, Action::MoveUp);
+        apply(&mut s, Action::MoveUp); // less
+        apply(&mut s, Action::ToggleSelectCurrent);
+        apply(&mut s, Action::MoveDown); // cursor on ripgrep, not checked
+        apply(&mut s, Action::RequestUpgradeSelected);
+        assert_eq!(
+            s.modal.as_ref().unwrap().command.display,
+            "sudo pacman -S --needed less zoxide"
+        );
+        apply(&mut s, Action::ModalConfirm);
+        assert_eq!(
+            s.execute.as_ref().unwrap().display,
+            "sudo pacman -S --needed less zoxide"
+        );
+    }
+
+    #[test]
+    fn updates_selection_clamps_and_u_is_a_full_system_update() {
+        let mut s = updates_state();
+        s.tab = Tab::Updates;
+        for _ in 0..10 {
+            apply(&mut s, Action::MoveDown);
+        }
+        assert_eq!(s.updates.selected, 2);
+        apply(&mut s, Action::RequestUpdateSystem);
+        assert_eq!(
+            s.modal.as_ref().unwrap().command.display,
+            "sudo pacman -Syu"
+        );
+    }
+
+    #[test]
+    fn updates_enter_with_nothing_listed_does_nothing() {
+        let mut s = state(); // shared fixture: nothing is out of date
+        s.tab = Tab::Updates;
+        assert!(s.updates.visible.is_empty());
+        apply(&mut s, Action::RequestUpgradeSelected);
         assert!(s.modal.is_none());
     }
 

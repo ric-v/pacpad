@@ -63,7 +63,7 @@ pub fn map_key(state: &AppState, key: KeyEvent) -> Option<Action> {
         Tab::Search => map_search_key(key),
         Tab::Installed => map_installed_key(key),
         Tab::Apps => map_apps_key(key),
-        Tab::Updates => map_placeholder_key(key),
+        Tab::Updates => map_updates_key(key),
     }
 }
 
@@ -127,6 +127,7 @@ fn map_installed_key(key: KeyEvent) -> Option<Action> {
         KeyCode::Char('u') => Some(Action::RequestUpdateSystem),
         KeyCode::Char('f') => Some(Action::RequestListFiles),
         KeyCode::Char('o') => Some(Action::RequestOpenUrl),
+        KeyCode::Char('O') => Some(Action::RequestRemoveOrphans),
         _ => None,
     }
 }
@@ -189,10 +190,16 @@ fn map_help_key(key: KeyEvent) -> Option<Action> {
     }
 }
 
-fn map_placeholder_key(key: KeyEvent) -> Option<Action> {
+fn map_updates_key(key: KeyEvent) -> Option<Action> {
     match key.code {
         KeyCode::Char('q') => Some(Action::Quit),
         KeyCode::Char(d @ '1'..='4') => Tab::from_digit(d).map(Action::GoToTab),
+        KeyCode::Up | KeyCode::Char('k') => Some(Action::MoveUp),
+        KeyCode::Down | KeyCode::Char('j') => Some(Action::MoveDown),
+        KeyCode::Char(' ') => Some(Action::ToggleSelectCurrent),
+        KeyCode::Char('u') => Some(Action::RequestUpdateSystem),
+        KeyCode::Enter => Some(Action::RequestUpgradeSelected),
+        KeyCode::Char('o') => Some(Action::RequestOpenUrl),
         _ => None,
     }
 }
@@ -322,8 +329,7 @@ mod tests {
     }
 
     #[test]
-    fn placeholder_tab_only_supports_quit_and_direct_tab_jump() {
-        // Updates is still a real placeholder (no content built yet).
+    fn updates_tab_navigation_selection_and_update_keys() {
         let s = {
             let mut s = state();
             s.tab = Tab::Updates;
@@ -334,7 +340,22 @@ mod tests {
             map_key(&s, key(KeyCode::Char('1'))),
             Some(Action::GoToTab(Tab::Installed))
         );
-        assert_eq!(map_key(&s, key(KeyCode::Down)), None);
+        assert_eq!(map_key(&s, key(KeyCode::Down)), Some(Action::MoveDown));
+        assert_eq!(map_key(&s, key(KeyCode::Char('k'))), Some(Action::MoveUp));
+        assert_eq!(
+            map_key(&s, key(KeyCode::Char(' '))),
+            Some(Action::ToggleSelectCurrent)
+        );
+        assert_eq!(
+            map_key(&s, key(KeyCode::Char('u'))),
+            Some(Action::RequestUpdateSystem)
+        );
+        assert_eq!(
+            map_key(&s, key(KeyCode::Enter)),
+            Some(Action::RequestUpgradeSelected)
+        );
+        // Removal isn't offered from the Updates tab.
+        assert_eq!(map_key(&s, key(KeyCode::Char('d'))), None);
     }
 
     #[test]
@@ -436,6 +457,10 @@ mod tests {
         assert_eq!(
             map_key(&s, key(KeyCode::Char('o'))),
             Some(Action::RequestOpenUrl)
+        );
+        assert_eq!(
+            map_key(&s, key_mod(KeyCode::Char('O'), KeyModifiers::SHIFT)),
+            Some(Action::RequestRemoveOrphans)
         );
     }
 
