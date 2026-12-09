@@ -303,8 +303,8 @@ fn render_footer(frame: &mut Frame, area: Rect, state: &AppState) {
         Tab::Updates => &[
             ("↑↓/jk", theme::FG_FAINT, "nav"),
             ("space", theme::FG_FAINT, "select"),
-            ("enter", theme::GREEN, "update selected"),
-            ("u", theme::AMBER, "update all"),
+            ("u", theme::GREEN, "update all"),
+            ("enter", theme::AMBER, "update selected"),
             ("o", theme::FG_FAINT, "url"),
             ("tab", theme::FG_FAINT, "switch"),
             ("q", theme::FG_FAINT, "quit"),
@@ -448,6 +448,31 @@ mod tests {
             !text.contains(" bat "),
             "a locally newer build is not an update"
         );
+    }
+
+    #[test]
+    fn update_selected_modal_warns_about_partial_upgrades_but_update_all_does_not() {
+        use crate::app::actions::{apply, Action};
+        use ratatui::backend::TestBackend;
+        use ratatui::Terminal;
+
+        let mut s = crate::app::actions::tests::updates_state();
+        s.tab = Tab::Updates;
+        apply(&mut s, Action::MoveDown); // ripgrep
+        apply(&mut s, Action::RequestUpgradeSelected);
+        let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
+        terminal.draw(|f| render(f, &s)).unwrap();
+        let text = buffer_text(&terminal);
+        assert!(text.contains("partial upgrade"), "{text}");
+        assert!(text.contains("pacman -Syu"), "{text}");
+        assert!(text.contains("sudo pacman -S --needed ripgrep"), "{text}");
+
+        apply(&mut s, Action::ModalCancel);
+        apply(&mut s, Action::RequestUpdateSystem);
+        let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
+        terminal.draw(|f| render(f, &s)).unwrap();
+        let text = buffer_text(&terminal);
+        assert!(!text.contains("partial upgrade"), "{text}");
     }
 
     #[test]

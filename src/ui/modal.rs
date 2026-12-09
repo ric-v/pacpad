@@ -83,6 +83,20 @@ pub fn render(frame: &mut Frame, area: Rect, modal: &Modal) {
         lines.push(Line::default());
     }
 
+    if matches!(modal.action, crate::txn::Action::Upgrade { .. }) {
+        for (i, line) in PARTIAL_UPGRADE_WARNING.iter().enumerate() {
+            let style = if i == 0 {
+                Style::default()
+                    .fg(theme::AMBER)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(theme::AMBER)
+            };
+            lines.push(Line::styled(*line, style));
+        }
+        lines.push(Line::default());
+    }
+
     if modal.is_guarded() {
         lines.push(Line::styled(
             " ⚠ this touches a protected package:",
@@ -151,6 +165,18 @@ fn render_footer(frame: &mut Frame, area: Rect, modal: &Modal) {
     frame.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
+/// Shown on the "Update Selected" confirm modal. Updating only some
+/// packages against the current sync databases is a partial upgrade,
+/// which the Arch wiki (System maintenance, "Partial upgrades are
+/// unsupported") says not to do: one package can pull in a newer
+/// library that the packages left behind were not rebuilt against.
+pub const PARTIAL_UPGRADE_WARNING: &[&str] = &[
+    " ⚠ partial upgrade: Arch does not support this",
+    "   updating only some packages can pull in a newer",
+    "   library that breaks the ones you left behind.",
+    "   safer: esc, then u for a full update (pacman -Syu)",
+];
+
 fn title_for(modal: &Modal) -> &'static str {
     use crate::txn::Action;
     match &modal.action {
@@ -174,6 +200,9 @@ fn content_height(modal: &Modal) -> u16 {
     }
     if matches!(modal.action, crate::txn::Action::Remove { .. }) {
         h += 3;
+    }
+    if matches!(modal.action, crate::txn::Action::Upgrade { .. }) {
+        h += PARTIAL_UPGRADE_WARNING.len() as u16 + 1;
     }
     if modal.is_guarded() {
         h += 3 + modal.guard_reasons.len() as u16;
