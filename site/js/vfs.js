@@ -68,10 +68,37 @@
       return "#\n# ~/.bashrc\n#\n\n# If not running interactively, don't do anything\n[[ $- != *i* ]] && return\n\nalias ls='ls --color=auto'\nalias grep='grep --color=auto'\nPS1='\\[\\e[32m\\]\\u@\\h\\[\\e[0m\\] \\[\\e[34m\\]\\w\\[\\e[0m\\] $ '\n\nexport PATH=\"$HOME/.local/bin:$PATH\"\nexport EDITOR=nano\n";
     });
     gen(HOME + "/.config/pacpad/config.toml", function () {
-      return "# ~/.config/pacpad/config.toml (every key is optional)\n# unset keys fall back to detection: xdg default browser, xdg-terminal-exec / $TERMINAL, then yay or paru\nbrowser = \"chromium\"\nterminal = \"ghostty\"\naur_helper = \"yay\"\n";
+      return [
+        "# ~/.config/pacpad/config.toml (every key is optional)",
+        "# unset keys fall back to auto-detection",
+        "browser = \"chromium\"",
+        "terminal = \"ghostty\"",
+        "aur_helper = \"yay\"",
+        "theme = \"washi\"          # \"washi\" | \"arcade\" | \"mono\"",
+        "animations = true        # false freezes motion & skips splash",
+        "ascii_glyphs = false     # true swaps ᗧ ᗣ ● for C & o",
+        "overlay = true           # false shows raw terminal from start",
+        "overlay_english = true   # runs with LC_MESSAGES=C for prompt matching",
+        "aur_search = true        # Search tab background AUR queries",
+        ""
+      ].join("\n");
     });
     gen(HOME + "/notes/todo.md", function () {
-      return "# pacpad\n\n- [x] Installed, Search and Apps tabs\n- [x] AUR delegation, embedded terminal, protected-package guard, --dry-run\n- [x] webapp + TUI launchers from the TUI and the CLI\n- [x] website\n- [ ] Updates tab: version-by-version list of pending updates\n- [ ] AUR PKGBUILD, CI and release binaries\n";
+      return [
+        "# pacpad",
+        "",
+        "- [x] Installed, Search, Apps, and Updates tabs (with vercmp)",
+        "- [x] Live AUR search, orphan cleanup (O), partial-upgrade warning",
+        "- [x] Pac-Man transaction overlay, native cards, victory lap, logs",
+        "- [x] Headless CLI: search, updates, info, list, webapp, tui",
+        "- [x] PKGBUILDs in packaging/ and GitHub release workflow",
+        "- [ ] Publish v0.1.0 to the AUR",
+        ""
+      ].join("\n");
+    });
+    mkdirp(HOME + "/.cache/pacpad/logs");
+    gen(HOME + "/.cache/pacpad/logs/2026-12-10-install-fd.log", function () {
+      return "$ sudo pacman -S fd\nresolving dependencies...\nPackages (1) fd-10.2.0-1\n:: Retrieving packages...\n(1/1) installing fd [####################] 100%\n:: exit 0\n";
     });
     mkdirp(HOME + "/Downloads");
     addFile(HOME + "/Downloads/archlinux-2026.11.01-x86_64.iso", { binary: true, size: 1288699904 });
@@ -88,6 +115,7 @@
     [apps, icons, local].forEach(function (d) { if (nodes[d]) Object.keys(nodes[d].kids).forEach(function (k) { if (!(nodes[d + "/" + k] && nodes[d + "/" + k].mem)) removeNode(d + "/" + k); }); });
     mkdirp(apps); mkdirp(icons); mkdirp(local);
     PP.apps.forEach(function (a) {
+      if (a.source === "omarchy") return;
       var slug = PP.slug(a.name), cls = a.kind === "webapp" ? "pacpad-" + slug : "pacpad-tui-" + (a.style || "float");
       var icon = a.kind === "webapp" ? icons + "/" + slug + ".png" : null;
       if (icon) addFile(icon, { binary: true, size: 4318, mtime: a.created + "T12:00:00Z" });

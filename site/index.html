@@ -1,14 +1,14 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="washi">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>pacpad: a terminal app manager for Arch Linux</title>
-  <meta name="description" content="pacpad is a terminal app manager for Arch Linux. One TUI for repo and AUR packages, plus the webapp and TUI-app launchers you create. Every change is a plain pacman or yay command, shown before it runs." />
+  <title>pacpad — terminal app manager for Arch-based distros</title>
+  <meta name="description" content="A terminal app manager for Arch Linux and Arch-based distros (CachyOS, EndeavourOS, Garuda, Manjaro, Omarchy, ArcoLinux, Artix, SteamOS). Browse repos and AUR, track updates with vercmp, manage webapps and TUI launchers, with an animated Pac-Man overlay over every transaction." />
   <meta name="theme-color" content="#121211" />
   <meta name="color-scheme" content="dark" />
-  <meta property="og:title" content="pacpad: a terminal app manager for Arch Linux" />
-  <meta property="og:description" content="One TUI for repo and AUR packages, webapps and TUI launchers. Every change is a plain pacman or yay command, shown before it runs." />
+  <meta property="og:title" content="pacpad — terminal app manager for Arch-based distros" />
+  <meta property="og:description" content="Repo + AUR packages, vercmp updates, webapps &amp; TUI launchers, and an animated Pac-Man transaction overlay — for Arch Linux, CachyOS, EndeavourOS, Garuda, Manjaro, Omarchy, and more." />
   <meta property="og:type" content="website" />
   <link rel="icon" href="favicon.svg" type="image/svg+xml" />
   <link rel="preload" href="fonts/jetbrains-mono-regular.woff2" as="font" type="font/woff2" crossorigin />
@@ -20,23 +20,36 @@
   <a class="skip" href="#main">skip to content</a>
 
   <!-- boot screen: first visit per session only, any key or click skips it -->
-  <div class="boot" id="boot" aria-hidden="true"><pre class="boot-log"></pre></div>
+  <div class="boot" id="boot" aria-hidden="true">
+    <div class="boot-inner">
+      <div class="boot-chomp" id="boot-chomp"></div>
+      <pre class="boot-log"></pre>
+    </div>
+  </div>
 
-  <!-- the window edge: the whole site sits inside one TUI frame -->
-  <div class="edge" aria-hidden="true"><span class="edge-ttl"><span class="c-r">pac</span><span class="c-a">pad</span></span><span class="edge-r">v0.1.0 · pre-release</span></div>
+  <!-- outer TUI window frame -->
+  <div class="edge" aria-hidden="true">
+    <span class="edge-ttl"><span class="c-y">ᗧ</span> <span class="c-r">pac</span><span class="c-a">pad</span></span>
+    <span class="edge-r" id="edge-r">v0.1.0 · arch-based distros</span>
+  </div>
 
   <header class="bar" id="bar">
     <nav class="tabs" id="tabs" aria-label="Sections">
       <span class="tab-hl" aria-hidden="true"></span>
       <a href="#top" data-sec="top"><span class="tk">1</span> pacpad</a><i aria-hidden="true">│</i>
-      <a href="#why" data-sec="why"><span class="tk">2</span> why</a><i aria-hidden="true">│</i>
-      <a href="#how" data-sec="how"><span class="tk">3</span> how</a><i aria-hidden="true">│</i>
-      <a href="#safety" data-sec="safety"><span class="tk">4</span> safety</a><i aria-hidden="true">│</i>
-      <a href="#install" data-sec="install"><span class="tk">5</span> install</a><i aria-hidden="true">│</i>
-      <a href="#keys" data-sec="keys"><span class="tk">6</span> keys</a><i aria-hidden="true">│</i>
-      <a href="#faq" data-sec="faq"><span class="tk">7</span> faq</a>
+      <a href="#flows" data-sec="flows"><span class="tk">2</span> flows</a><i aria-hidden="true">│</i>
+      <a href="#safety" data-sec="safety"><span class="tk">3</span> safety</a><i aria-hidden="true">│</i>
+      <a href="#install" data-sec="install"><span class="tk">4</span> install</a><i aria-hidden="true">│</i>
+      <a href="#faq" data-sec="faq"><span class="tk">5</span> faq</a>
     </nav>
     <div class="bar-r">
+      <div class="theme-sw" role="group" aria-label="Theme palette">
+        <button type="button" class="th-btn on" data-theme-set="washi" aria-pressed="true" title="Washi palette (t to cycle)">washi</button>
+        <button type="button" class="th-btn" data-theme-set="arcade" aria-pressed="false" title="Arcade neon palette">arcade</button>
+        <button type="button" class="th-btn" data-theme-set="night" aria-pressed="false" title="Tokyo Night palette">night</button>
+        <button type="button" class="th-btn" data-theme-set="mono" aria-pressed="false" title="NO_COLOR grayscale">mono</button>
+      </div>
+      <button type="button" class="lnk" data-act="motion" id="motion-btn" aria-pressed="true" title="Toggle animations (--no-anim)"><span class="led-sm"></span><span class="hide-s">anim</span></button>
       <button type="button" class="lnk" data-act="palette" aria-label="Open command palette"><kbd>/</kbd> <span class="hide-s">search</span></button>
       <button type="button" class="lnk" data-act="help" aria-label="Show keyboard shortcuts"><kbd>?</kbd> <span class="hide-s">keys</span></button>
       <a class="lnk" href="https://github.com/ric-v/pacpad">github <span aria-hidden="true">↗</span></a>
@@ -45,167 +58,219 @@
 
   <main id="main">
 
-    <!-- 1 · hero + live demo -->
+    <!-- 1 · hero + live playable TUI demo -->
     <section id="top" class="sec hero" data-name="pacpad">
       <div class="hero-grid">
         <div class="hero-l">
-          <p class="idx rv" aria-hidden="true">reading /var/lib/pacman <span class="idx-bar"><span></span></span> <span class="idx-n">26</span> packages · cached</p>
-          <h1 class="word rv"><span class="c-r">pac</span><span class="c-a">pad</span><span class="sr">: a terminal app manager for Arch Linux</span></h1>
-          <p class="sub rv">A terminal app manager for Arch Linux. <b>Repo and AUR packages, webapps and TUI launchers, in one TUI.</b> Every change is a plain pacman or yay command, shown to you before it runs.</p>
+          <button type="button" class="splash-strip rv" id="hero-splash" title="Replay splash animation" aria-label="Replay pacpad chomper splash animation">
+            <span class="sp-track" id="sp-track"></span>
+            <span class="sp-hint">replay</span>
+          </button>
+          <h1 class="word rv"><span class="c-r">pac</span><span class="c-a">pad</span><span class="sr">: a terminal app manager for Arch-based distros</span></h1>
+          <p class="sub rv">One ratatui TUI for <b>Arch-based distros</b> — browse repos &amp; AUR, track updates with <code>vercmp</code>, manage webapps &amp; TUI launchers, with an animated Pac-Man overlay over every transaction.</p>
+          <div class="distro-strip rv" aria-label="Compatible Arch-based distributions">
+            <span class="ds-lbl c-f">works on:</span>
+            <span>Arch Linux</span><i aria-hidden="true">·</i>
+            <span>CachyOS</span><i aria-hidden="true">·</i>
+            <span>EndeavourOS</span><i aria-hidden="true">·</i>
+            <span>Garuda</span><i aria-hidden="true">·</i>
+            <span>Manjaro</span><i aria-hidden="true">·</i>
+            <span>Omarchy</span><i aria-hidden="true">·</i>
+            <span>ArcoLinux</span><i aria-hidden="true">·</i>
+            <span>Artix</span><i aria-hidden="true">·</i>
+            <span>SteamOS</span>
+          </div>
+          <div class="hero-tags rv" aria-label="Highlights">
+            <span class="tag"><span class="c-y">ᗧ</span> overlay + live pty</span>
+            <span class="tag"><span class="c-a">ᗣ</span> ghost orphans</span>
+            <span class="tag"><span class="c-g">●</span> vercmp updates</span>
+            <span class="tag"><span class="c-m">▲</span> live AUR search</span>
+          </div>
           <div class="cta rv">
             <button type="button" class="btn pri" data-act="drive"><kbd>d</kbd> drive the demo</button>
             <a class="btn" href="#install" data-act="install"><kbd>i</kbd> install</a>
-            <button type="button" class="btn ghost" data-act="copy" data-copy="git clone https://github.com/ric-v/pacpad && cd pacpad && cargo build --release"><kbd>y</kbd> copy build command</button>
+            <button type="button" class="btn ghost" data-act="copy" data-copy="git clone https://github.com/ric-v/pacpad && cd pacpad && cargo build --release"><kbd>y</kbd> copy build</button>
           </div>
         </div>
-        <div class="pane qi rv" data-title="pacman -Qi pacpad" data-title-r="someday">
+
+        <div class="pane qi rv" data-title="pacman -Qi pacpad" data-title-r="no libalpm">
           <dl class="qi-l">
-            <div><dt>Name</dt><dd>pacpad</dd></div>
-            <div><dt>Version</dt><dd>0.1.0 <span class="c-m">pre-release</span></dd></div>
-            <div><dt>Description</dt><dd>A terminal app manager for Arch</dd></div>
-            <div><dt>URL</dt><dd><a href="https://github.com/ric-v/pacpad">github.com/ric-v/pacpad</a></dd></div>
-            <div><dt>Licenses</dt><dd>Apache-2.0</dd></div>
-            <div><dt>Built With</dt><dd>rust · ratatui · crossterm</dd></div>
-            <div><dt>Depends On</dt><dd>pacman  sudo</dd></div>
-            <div><dt>Optional Deps</dt><dd>yay or paru <span class="c-d">AUR packages</span><br />chromium-family browser <span class="c-d">webapps</span><br />a terminal emulator <span class="c-d">TUI apps</span></dd></div>
-            <div><dt>Links libalpm</dt><dd class="c-g">no</dd></div>
+            <div><dt>Name</dt><dd><b>pacpad</b> <span class="c-f">0.1.0</span></dd></div>
+            <div><dt>Built With</dt><dd>rust 1.88 · ratatui · portable-pty · vt100</dd></div>
+            <div><dt>Distros</dt><dd>Arch · CachyOS · EndeavourOS · Garuda · Manjaro · Omarchy · ArcoLinux · Artix · SteamOS</dd></div>
+            <div><dt>Themes</dt><dd>washi · arcade · mono · <span class="c-g">system theme sync</span></dd></div>
+            <div><dt>Overlay</dt><dd><span class="c-y">ᗧ</span> progress + native cards + <kbd>l</kbd>/<kbd>F2</kbd> pty</dd></div>
+            <div><dt>Search</dt><dd>fuzzy repos + <span class="c-m">live AUR RPC</span></dd></div>
+            <div><dt>Launchers</dt><dd>Chromium webapps &amp; terminal TUI apps</dd></div>
+            <div><dt>Links libalpm</dt><dd class="c-g B">no <span class="c-f">(direct gzip + zstd db parser)</span></dd></div>
+            <div><dt>License</dt><dd>Apache-2.0 · <a href="https://github.com/ric-v/pacpad">ric-v/pacpad</a></dd></div>
           </dl>
         </div>
       </div>
 
-      <div class="pane demo-pane rv" id="demo" data-title="live demo" data-title-r="not a recording: it's playable">
-        <div class="demo" id="demo-el" tabindex="0" role="application" aria-roledescription="interactive demo" aria-label="pacpad demo. Press Enter or d to take control, Escape to leave.">
+      <div class="pane demo-pane rv" id="demo" data-title="live demo" data-title-r="playable · click a scenario or press d">
+        <div class="demo" id="demo-el" tabindex="0" role="application" aria-roledescription="interactive demo" aria-label="pacpad live TUI demo. Press Enter or d to take control, Escape to leave.">
           <pre class="tui" aria-hidden="true"></pre>
           <button type="button" class="demo-cover" data-act="drive" tabindex="-1"><span><kbd>d</kbd> or click to take control</span></button>
         </div>
+
         <div class="demo-ctl">
           <div class="dc-l">
             <button type="button" class="chip" data-act="autoplay" aria-pressed="true"><span class="led"></span><span class="lbl">autoplay</span></button>
             <button type="button" class="chip" data-act="reset">⟲ reset</button>
             <button type="button" class="chip" data-act="demo-help">F1 help</button>
-            <span class="dc-mode" id="demo-mode">watching</span>
+            <span class="dc-mode" id="demo-mode">autoplay</span>
           </div>
           <div class="keyviz" id="keyviz" aria-hidden="true"></div>
         </div>
+
+        <div class="scenarios" role="group" aria-label="Quick demo scenarios">
+          <span class="sc-lbl c-f">try flow:</span>
+          <button type="button" class="sc-btn" data-scenario="overlay"><span class="c-y">ᗧ</span> pacman overlay</button>
+          <button type="button" class="sc-btn" data-scenario="updates"><span class="c-g">●</span> vercmp updates</button>
+          <button type="button" class="sc-btn" data-scenario="aur"><span class="c-m">▲</span> AUR search + build</button>
+          <button type="button" class="sc-btn" data-scenario="orphans"><span class="c-a">ᗣ</span> clean orphans</button>
+          <button type="button" class="sc-btn" data-scenario="apps"><span class="c-r">■</span> webapps &amp; TUIs</button>
+        </div>
+
         <div class="touchkeys" id="touchkeys" aria-label="Demo keys">
           <button type="button" data-k="1">1</button><button type="button" data-k="2">2</button><button type="button" data-k="3">3</button><button type="button" data-k="4">4</button>
           <button type="button" data-k="left">←</button><button type="button" data-k="up">↑</button><button type="button" data-k="down">↓</button><button type="button" data-k="right">→</button>
-          <button type="button" data-k="space">space</button><button type="button" data-k="enter">enter</button><button type="button" data-k="esc">esc</button><button type="button" data-k="tab">tab</button>
-          <button type="button" data-k="i">i</button><button type="button" data-k="d">d</button><button type="button" data-k="a">a</button><button type="button" data-k="F1">F1</button>
+          <button type="button" data-k="space">space</button><button type="button" data-k="enter">enter</button><button type="button" data-k="l">l</button><button type="button" data-k="F2">F2</button>
+          <button type="button" data-k="u">u</button><button type="button" data-k="O">O</button><button type="button" data-k="esc">esc</button><button type="button" data-k="F1">F1</button>
         </div>
       </div>
     </section>
 
-    <!-- 2 · why -->
-    <section id="why" class="sec" data-name="why">
-      <div class="pane" data-title="2 why" data-title-r="pacman -Qe · -Qdt · -Qm · yay -S · rm ~/.local/share/applications/…">
-        <p class="lead rv">Keeping an Arch box tidy means remembering a dozen pacman flags, switching to yay for anything from the AUR, and keeping track of the app launchers you made by hand. <b>pacpad puts that in one place without hiding what's underneath.</b></p>
-        <div class="tbl rv" role="region" aria-label="Without and with pacpad" tabindex="0">
-          <table>
-            <thead><tr><th>you want to</th><th>without pacpad</th><th>in pacpad</th></tr></thead>
-            <tbody>
-              <tr><td>see what you installed on purpose</td><td><code>pacman -Qe</code></td><td><kbd>→</kbd> Explicit filter</td></tr>
-              <tr><td>find orphaned dependencies</td><td><code>pacman -Qdt</code></td><td><kbd>→</kbd> Orphans filter</td></tr>
-              <tr><td>list what came from the AUR</td><td><code>pacman -Qm</code></td><td><kbd>→</kbd> Foreign filter</td></tr>
-              <tr><td>install something from the AUR</td><td>remember it's foreign, use <code>yay -S</code></td><td><kbd>i</kbd> picks the helper for you</td></tr>
-              <tr><td>stop a package being explicit</td><td><code>sudo pacman -D --asdeps</code></td><td><kbd>D</kbd></td></tr>
-              <tr><td>delete a webapp you made</td><td>hunt for its <code>.desktop</code> file</td><td><kbd>3</kbd> Apps, <kbd>d</kbd></td></tr>
-            </tbody>
-          </table>
+    <!-- 2 · dynamic flows + features -->
+    <section id="flows" class="sec" data-name="flows">
+      <div class="pane" data-title="2 dynamic flows" data-title-r="click any node or use ←→↑↓">
+        <div class="flow-head">
+          <p class="lead rv">Three clean pipelines — zero hidden state. <b class="c-a">Read</b> pacman DBs &amp; AUR directly, <b class="c-y">watch</b> transactions through the Pac-Man overlay, and manage <b class="c-g">launchers</b>.</p>
+          <button type="button" class="chip rv" data-act="flow-tour" id="flow-tour" aria-pressed="true"><span class="led"></span>auto-flow</button>
         </div>
-        <div class="why-grid">
-          <article class="mini rv"><h3><span class="c-y">›</span> one list, many views</h3><p>Explicit, dependency, orphan and AUR packages are filters on the same list, with a detail pane beside it. Sort by name, size or install date.</p></article>
-          <article class="mini rv"><h3><span class="c-y">›</span> launchers get a home</h3><p>omarchy-style webapp and TUI launchers are easy to create and hard to find again. The Apps tab lists every launcher pacpad made and removes it cleanly.</p></article>
-          <article class="mini rv"><h3><span class="c-y">›</span> no terminal handover</h3><p>sudo's password, pacman's <code>[Y/n]</code> and yay's PKGBUILD review run on a terminal pacpad owns, drawn inside its own screen.</p></article>
-          <article class="mini rv"><h3><span class="c-y">›</span> survives pacman upgrades</h3><p>pacpad reads pacman's database files directly instead of linking libalpm, so a soname bump can't break it.</p></article>
-        </div>
-        <p class="note rv"><span class="c-f">what it won't do:</span> replace pacman, keep its own package state, or hide commands from you. Every write is something you could have typed yourself.</p>
-      </div>
-    </section>
 
-    <!-- 3 · how -->
-    <section id="how" class="sec" data-name="how">
-      <div class="pane" data-title="3 how it works" data-title-r="←→ or click a node">
-        <p class="lead rv">Three paths that never share code that touches your system: <b class="c-a">read</b> what's installed, <b class="c-r">write</b> through commands you approve, and manage <b class="c-g">launchers</b>.</p>
         <div class="flow rv" id="flow">
           <div class="lane" data-lane="read">
             <span class="lane-n c-a">read</span>
-            <div class="track"><span class="pkt"></span>
+            <div class="track">
+              <span class="runner" aria-hidden="true">ᗧ</span>
               <button type="button" class="node" data-n="conf">pacman.conf</button><span class="wire"></span>
               <button type="button" class="node" data-n="dbs">local + sync dbs</button><span class="wire"></span>
-              <button type="button" class="node" data-n="cache">index.bin</button><span class="wire"></span>
-              <button type="button" class="node" data-n="tui">TUI</button>
+              <button type="button" class="node" data-n="vercmp">vercmp + cache</button><span class="wire"></span>
+              <button type="button" class="node" data-n="aur">AUR RPC</button>
             </div>
           </div>
-          <div class="lane" data-lane="write">
-            <span class="lane-n c-r">write</span>
-            <div class="track"><span class="pkt"></span>
-              <button type="button" class="node" data-n="action">action</button><span class="wire"></span>
-              <button type="button" class="node" data-n="plan">pacman | yay | paru</button><span class="wire"></span>
-              <button type="button" class="node red" data-n="confirm">confirm</button><span class="wire"></span>
-              <button type="button" class="node" data-n="pty">embedded pty</button>
+          <div class="lane" data-lane="overlay">
+            <span class="lane-n c-y">overlay</span>
+            <div class="track">
+              <span class="runner" aria-hidden="true">ᗧ</span>
+              <button type="button" class="node" data-n="plan">literal argv</button><span class="wire"></span>
+              <button type="button" class="node red" data-n="confirm">confirm modal</button><span class="wire"></span>
+              <button type="button" class="node" data-n="overlay">ᗧ overlay + cards</button><span class="wire"></span>
+              <button type="button" class="node" data-n="pty">l/F2 pty + logs</button>
             </div>
           </div>
           <div class="lane" data-lane="apps">
             <span class="lane-n c-g">apps</span>
-            <div class="track"><span class="pkt"></span>
+            <div class="track">
+              <span class="runner" aria-hidden="true">ᗧ</span>
               <button type="button" class="node" data-n="form">name + url | cmd</button><span class="wire"></span>
               <button type="button" class="node" data-n="resolve">browser | terminal</button><span class="wire"></span>
               <button type="button" class="node" data-n="desktop">pacpad-*.desktop</button>
             </div>
           </div>
         </div>
+
         <div class="flow-det rv" id="flow-det" aria-live="polite">
-          <div class="fd-h"><span class="fd-t"></span><span class="fd-p c-f"></span></div>
-          <p class="fd-b"></p>
-          <pre class="fd-c"></pre>
+          <div class="fd-main">
+            <div class="fd-h"><span class="fd-t"></span><span class="fd-p c-f"></span></div>
+            <p class="fd-b"></p>
+            <pre class="fd-c"></pre>
+          </div>
+          <div class="fd-viz" id="fd-viz" aria-hidden="true"></div>
+        </div>
+
+        <div class="feat-grid">
+          <article class="feat rv">
+            <h3><span class="c-y">ᗧ</span> Pac-Man overlay</h3>
+            <p>Chomper eats power pellets across real pacman download &amp; install progress, with native cards for sudo, <code>[Y/n]</code>, <code>gum</code> and providers — plus a victory lap.</p>
+          </article>
+          <article class="feat rv">
+            <h3><span class="c-a">●</span> Updates &amp; vercmp</h3>
+            <p>A port of pacman's <code>vercmp</code> compares epochs &amp; pkgrels. Press <kbd>u</kbd> for a full update, or see a clear warning before partial upgrades.</p>
+          </article>
+          <article class="feat rv">
+            <h3><span class="c-m">▲</span> Live AUR search</h3>
+            <p>Queries AUR RPC in the background (10-min cache) with a dot-eating loader, votes &amp; popularity, and delegates cleanly to <code>yay</code> or <code>paru</code>.</p>
+          </article>
+          <article class="feat rv">
+            <h3><span class="c-g">■</span> Webapps &amp; TUI launchers</h3>
+            <p>Create, edit, launch, and remove Chromium <code>--app</code> webapps and floating/tiled terminal TUI launchers from one Apps tab.</p>
+          </article>
+          <article class="feat rv">
+            <h3><span class="c-r">ᗣ</span> Look &amp; motion</h3>
+            <p>Ghost orphans, chomper markers, pellet checkboxes. Pick <code>washi</code>, <code>arcade</code> or <code>mono</code>, or freeze motion with <code>--no-anim</code>.</p>
+          </article>
+          <article class="feat rv">
+            <h3><span class="c-g">✓</span> Every Arch distro</h3>
+            <p>Parses <code>pacman.conf</code> (custom repos included) and gzip/zstd DBs directly with zero <code>libalpm</code> FFI — works on Arch, CachyOS, EndeavourOS, Garuda, Manjaro, Omarchy, and more.</p>
+          </article>
         </div>
       </div>
     </section>
 
-    <!-- 4 · safety -->
+    <!-- 3 · safety -->
     <section id="safety" class="sec" data-name="safety">
-      <div class="pane red-pane" data-title="! safety" data-title-r="see it, then run it">
+      <div class="pane red-pane" data-title="! safety" data-title-r="see the command, then run it">
         <div class="safe-grid">
           <div>
-            <p class="lead rv">Nothing runs until you've seen the literal command. <b>For the packages that can brick a system, a keypress isn't enough.</b></p>
+            <p class="lead rv">Nothing runs until you see the literal command. <b>Destructive removals and partial upgrades stop you before anything breaks.</b></p>
             <ul class="ticks rv">
-              <li><span class="c-g">✓</span> every install, remove, mark and update opens a modal with the exact argv first</li>
-              <li><span class="c-g">✓</span> removal defaults to <code>-Rns</code>, and <kbd>r</kbd> in the modal toggles plain <code>-R</code></li>
-              <li><span class="c-g">✓</span> <code>--dry-run</code> prints every write and runs nothing</li>
-              <li><span class="c-g">✓</span> the Apps tab only touches <code>.desktop</code> files marked <code>X-PacPad-Managed=true</code></li>
+              <li><span class="c-g">✓</span> every action opens a confirm modal showing exact argv first</li>
+              <li><span class="c-g">✓</span> removals default to <code>-Rns</code>; <kbd>r</kbd> toggles plain <code>-R</code>; <kbd>O</kbd> cleans orphans</li>
+              <li><span class="c-g">✓</span> <code>Update Selected</code> warns that partial upgrades are unsupported on Arch</li>
+              <li><span class="c-g">✓</span> every run logs to <code>~/.cache/pacpad/logs/</code> (newest 20); failed runs open on the terminal</li>
+              <li><span class="c-g">✓</span> <code>--dry-run</code> prints every write and touches nothing</li>
             </ul>
             <div class="tbl rv">
               <table class="prot">
-                <thead><tr><th>protected</th><th>because it's</th></tr></thead>
+                <thead><tr><th>protected</th><th>reason</th></tr></thead>
                 <tbody>
-                  <tr><td>pacman · sudo · systemd · glibc</td><td>a critical system package</td></tr>
-                  <tr><td>linux*</td><td>a kernel package</td></tr>
-                  <tr><td>anything in <code>base</code></td><td>a member of the base group</td></tr>
+                  <tr><td>pacman · sudo · systemd · glibc</td><td>critical system package</td></tr>
+                  <tr><td>linux*</td><td>kernel package (<code>linux</code>, <code>linux-lts</code>, <code>linux-zen</code>, <code>linux-cachyos</code>…)</td></tr>
+                  <tr><td>anything in <code>base</code></td><td>base group member</td></tr>
+                  <tr><td>managed desktop core</td><td>distro desktop packages where detected</td></tr>
                 </tbody>
               </table>
             </div>
           </div>
+
           <div class="guard rv" id="guard">
-            <div class="gm">
-              <div class="gm-t">Confirm Removal</div>
-              <p class="c-d">1 package: glibc</p>
+            <div class="guard-tabs" role="tablist" aria-label="Safety scenario">
+              <button type="button" class="gt on" data-guard="glibc" role="tab" aria-selected="true">glibc</button>
+              <button type="button" class="gt" data-guard="linux" role="tab" aria-selected="false">kernel</button>
+              <button type="button" class="gt" data-guard="partial" role="tab" aria-selected="false">partial upgrade</button>
+            </div>
+            <div class="gm" id="gm-box">
+              <div class="gm-t" id="gm-title">Confirm Removal</div>
+              <p class="c-d" id="gm-sub">1 package: glibc</p>
               <p class="c-f">$</p>
-              <p class="B">sudo pacman -Rns glibc</p>
-              <p class="c-r B gm-w">⚠ this touches a protected package:</p>
-              <p class="c-r">&nbsp;&nbsp;glibc — a critical system package</p>
-              <label class="gm-in"><span class="c-d">type REMOVE to confirm:</span> <input id="guard-in" maxlength="12" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Type REMOVE to confirm" /></label>
+              <p class="B" id="gm-cmd">sudo pacman -Rns glibc</p>
+              <p class="c-r B gm-w" id="gm-warn">⚠ this touches a protected package:</p>
+              <p class="c-r" id="gm-reason">&nbsp;&nbsp;glibc — a critical system package</p>
+              <label class="gm-in" id="gm-in-wrap"><span class="c-d">type REMOVE to confirm:</span> <input id="guard-in" maxlength="12" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Type REMOVE to confirm" /></label>
               <div class="gm-k"><button type="button" class="kh" data-act="guard-cancel"><span class="kk">esc</span> cancel</button><button type="button" class="kh" data-act="guard-ok" id="guard-ok" disabled><span class="kk">enter</span> confirm</button></div>
             </div>
-            <p class="gm-msg c-f" id="guard-msg">try it. this one's safe: it's a website.</p>
+            <p class="gm-msg c-f" id="guard-msg">try typing REMOVE. this one's safe: it's a website.</p>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- 5 · install -->
+    <!-- 4 · install + interactive repo shell -->
     <section id="install" class="sec" data-name="install">
-      <div class="pane" data-title="5 install" data-title-r="rust ≥ 1.88 · build from source">
+      <div class="pane" data-title="4 install" data-title-r="rust ≥ 1.88 · interactive shell">
         <div class="inst-grid">
           <div class="shell-wrap rv">
             <div class="shell" id="shell" aria-label="Simulated terminal with the pacpad repo checked out. Type help for commands.">
@@ -213,99 +278,95 @@
               <label class="sh-line"><span class="sh-ps1"></span><input class="sh-in" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Shell input" /></label>
             </div>
           </div>
-          <div class="inst-side">
-            <ol class="steps rv">
-              <li><span class="sn">1</span><div><b>get the source</b><button type="button" class="cp" data-act="copy" data-copy="git clone https://github.com/ric-v/pacpad && cd pacpad"><code>git clone https://github.com/ric-v/pacpad &amp;&amp; cd pacpad</code><span class="cpi">copy</span></button></div></li>
-              <li><span class="sn">2</span><div><b>build it</b> <span class="c-f">thin LTO, stripped</span><button type="button" class="cp" data-act="copy" data-copy="cargo build --release"><code>cargo build --release</code><span class="cpi">copy</span></button></div></li>
-              <li><span class="sn">3</span><div><b>put it on PATH</b><button type="button" class="cp" data-act="copy" data-copy="install -Dm755 target/release/pacpad ~/.local/bin/pacpad"><code>install -Dm755 target/release/pacpad ~/.local/bin/pacpad</code><span class="cpi">copy</span></button></div></li>
-              <li><span class="sn">4</span><div><b>run it</b><button type="button" class="cp" data-act="copy" data-copy="pacpad"><code>pacpad</code><span class="cpi">copy</span></button></div></li>
-            </ol>
-            <div class="tbl rv">
-              <table>
-                <thead><tr><th>needs</th><th>detection order</th></tr></thead>
-                <tbody>
-                  <tr><td>AUR helper</td><td>config, then <code>yay</code>, then <code>paru</code>. Without one, repo packages still work.</td></tr>
-                  <tr><td>webapp browser</td><td>config, your default if Chromium-based, then Chrome, Chromium, Brave, Vivaldi</td></tr>
-                  <tr><td>TUI terminal</td><td>config, <code>xdg-terminal-exec</code>, <code>$TERMINAL</code>, then Ghostty, kitty, WezTerm, Alacritty, foot</td></tr>
-                </tbody>
-              </table>
+
+          <div class="inst-side rv">
+            <div class="subtabs" id="inst-tabs" role="tablist" aria-label="Install methods">
+              <span class="st-hl" aria-hidden="true"></span>
+              <button type="button" class="st on" data-panel="src" role="tab" aria-selected="true">source</button>
+              <button type="button" class="st" data-panel="pkg" role="tab" aria-selected="false">pkgbuild</button>
+              <button type="button" class="st" data-panel="cli" role="tab" aria-selected="false">headless cli</button>
+              <button type="button" class="st" data-panel="cfg" role="tab" aria-selected="false">config</button>
             </div>
-            <p class="note rv"><span class="c-m">not on the AUR yet.</span> PKGBUILDs live in <code>packaging/</code>, and release binaries arrive with the first tagged release.</p>
+
+            <div class="subpanel on" data-panel="src">
+              <ol class="steps">
+                <li><span class="sn">1</span><div><b>clone</b><button type="button" class="cp" data-act="copy" data-copy="git clone https://github.com/ric-v/pacpad && cd pacpad"><code>git clone https://github.com/ric-v/pacpad &amp;&amp; cd pacpad</code><span class="cpi">copy</span></button></div></li>
+                <li><span class="sn">2</span><div><b>build</b> <span class="c-f">thin LTO, stripped</span><button type="button" class="cp" data-act="copy" data-copy="cargo build --release"><code>cargo build --release</code><span class="cpi">copy</span></button></div></li>
+                <li><span class="sn">3</span><div><b>install binary</b><button type="button" class="cp" data-act="copy" data-copy="install -Dm755 target/release/pacpad ~/.local/bin/pacpad"><code>install -Dm755 target/release/pacpad ~/.local/bin/pacpad</code><span class="cpi">copy</span></button></div></li>
+                <li><span class="sn">4</span><div><b>launch</b><button type="button" class="cp" data-act="copy" data-copy="pacpad"><code>pacpad</code><span class="cpi">copy</span></button></div></li>
+              </ol>
+              <p class="note"><span class="c-f">auto-detected:</span> <code>yay</code>/<code>paru</code> · Chromium/Brave/Vivaldi · <code>xdg-terminal-exec</code>/Ghostty/kitty/WezTerm/Alacritty/foot.</p>
+            </div>
+
+            <div class="subpanel" data-panel="pkg" hidden>
+              <p class="sp-desc">PKGBUILDs live in <code>packaging/</code> for tagged <code>v*</code> releases (x86_64 binary + sha256 via GitHub Releases).</p>
+              <ol class="steps">
+                <li><span class="sn">1</span><div><b>from tagged source</b><button type="button" class="cp" data-act="copy" data-copy="cd packaging/pacpad && makepkg -si"><code>cd packaging/pacpad &amp;&amp; makepkg -si</code><span class="cpi">copy</span></button></div></li>
+                <li><span class="sn">2</span><div><b>prebuilt release binary</b><button type="button" class="cp" data-act="copy" data-copy="cd packaging/pacpad-bin && makepkg -si"><code>cd packaging/pacpad-bin &amp;&amp; makepkg -si</code><span class="cpi">copy</span></button></div></li>
+              </ol>
+              <p class="note"><span class="c-m">status:</span> under active development; not yet published to the AUR.</p>
+            </div>
+
+            <div class="subpanel" data-panel="cli" hidden>
+              <p class="sp-desc">Every subcommand works headlessly for scripts and status bars — try them in the shell on the left.</p>
+              <div class="cli-list">
+                <button type="button" class="cp" data-act="shell-run" data-cmd="pacpad updates"><code>pacpad updates</code><span class="cpi">run ↵</span></button>
+                <button type="button" class="cp" data-act="shell-run" data-cmd="pacpad updates --count"><code>pacpad updates --count</code><span class="cpi">run ↵</span></button>
+                <button type="button" class="cp" data-act="shell-run" data-cmd="pacpad info ripgrep"><code>pacpad info ripgrep</code><span class="cpi">run ↵</span></button>
+                <button type="button" class="cp" data-act="shell-run" data-cmd="pacpad list --orphans"><code>pacpad list --orphans</code><span class="cpi">run ↵</span></button>
+                <button type="button" class="cp" data-act="shell-run" data-cmd="pacpad search editor"><code>pacpad search editor</code><span class="cpi">run ↵</span></button>
+                <button type="button" class="cp" data-act="shell-run" data-cmd="pacpad --dry-run webapp add Linear https://linear.app"><code>pacpad --dry-run webapp add …</code><span class="cpi">run ↵</span></button>
+              </div>
+              <p class="note"><span class="c-f">flags:</span> <code>--dry-run</code> · <code>--no-aur</code> · <code>--no-anim</code> · <code>--no-overlay</code> · <code>--pacman-conf</code></p>
+            </div>
+
+            <div class="subpanel" data-panel="cfg" hidden>
+              <p class="sp-desc"><code>~/.config/pacpad/config.toml</code> — every key is optional.</p>
+              <pre class="cfg-code"><span class="c-f"># palette: "washi" | "arcade" | "mono" (NO_COLOR = mono)</span>
+<span class="c-a">theme</span> = <span class="c-g">"washi"</span>
+<span class="c-a">animations</span> = <span class="c-y">true</span>       <span class="c-f"># false or --no-anim</span>
+<span class="c-a">ascii_glyphs</span> = <span class="c-y">false</span>    <span class="c-f"># C &amp; o instead of ᗧ ᗣ ●</span>
+
+<span class="c-f"># transaction overlay &amp; AUR</span>
+<span class="c-a">overlay</span> = <span class="c-y">true</span>          <span class="c-f"># false or --no-overlay</span>
+<span class="c-a">overlay_english</span> = <span class="c-y">true</span>  <span class="c-f"># LC_MESSAGES=C for prompts</span>
+<span class="c-a">aur_search</span> = <span class="c-y">true</span>       <span class="c-f"># false or --no-aur</span>
+
+<span class="c-f"># optional tool overrides (auto-detected if omitted)</span>
+<span class="c-a">aur_helper</span> = <span class="c-g">"yay"</span>
+<span class="c-a">browser</span> = <span class="c-g">"chromium"</span>
+<span class="c-a">terminal</span> = <span class="c-g">"ghostty"</span></pre>
+            </div>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- 6 · keys -->
-    <section id="keys" class="sec" data-name="keys">
-      <div class="pane" data-title="6 keys" data-title-r="press one: it lights up">
-        <div class="keys-grid" id="keys-grid">
-          <div class="kg rv"><h3 class="c-a">global</h3>
-            <p><kbd data-k="1">1</kbd>-<kbd data-k="4">4</kbd> <kbd data-k="tab">tab</kbd><span>switch tabs</span></p>
-            <p><kbd data-k="F1">F1</kbd><span>keybinding help</span></p>
-            <p><kbd data-k="q">q</kbd> <kbd>ctrl+c</kbd><span>quit</span></p>
-          </div>
-          <div class="kg rv"><h3 class="c-a">installed</h3>
-            <p><kbd data-k="up">↑</kbd><kbd data-k="down">↓</kbd> <kbd data-k="j">j</kbd><kbd data-k="k">k</kbd><span>move</span></p>
-            <p><kbd data-k="left">←</kbd><kbd data-k="right">→</kbd> <kbd data-k="h">h</kbd><kbd data-k="l">l</kbd><span>cycle filter</span></p>
-            <p><kbd data-k="space">space</kbd><span>select</span></p>
-            <p><kbd data-k="s">s</kbd><span>cycle sort</span></p>
-            <p><kbd data-k="i">i</kbd> <kbd data-k="d">d</kbd> <kbd data-k="r">r</kbd><span>install · remove · reinstall</span></p>
-            <p><kbd data-k="e">e</kbd> <kbd data-k="D">D</kbd><span>mark explicit · as dependency</span></p>
-            <p><kbd data-k="u">u</kbd><span>update system</span></p>
-            <p><kbd data-k="f">f</kbd> <kbd data-k="o">o</kbd><span>list files · open URL</span></p>
-            <p><kbd data-k="/">/</kbd><span>jump to search</span></p>
-          </div>
-          <div class="kg rv"><h3 class="c-a">search</h3>
-            <p><kbd>type</kbd><span>filter by name or description</span></p>
-            <p><kbd data-k="enter">enter</kbd><span>install</span></p>
-            <p><kbd data-k="esc">esc</kbd><span>clear query</span></p>
-            <h3 class="c-a">apps</h3>
-            <p><kbd data-k="a">a</kbd> <kbd data-k="t">t</kbd><span>add webapp · add TUI app</span></p>
-            <p><kbd data-k="enter">enter</kbd><span>launch</span></p>
-            <p><kbd data-k="e">e</kbd> <kbd data-k="d">d</kbd><span>edit · remove</span></p>
-          </div>
-          <div class="kg site rv"><h3 class="c-y">this website</h3>
-            <p><kbd data-k="1">1</kbd>-<kbd data-k="7">7</kbd><span>jump to a section</span></p>
-            <p><kbd data-k="j">j</kbd> <kbd data-k="k">k</kbd><span>next · previous panel</span></p>
-            <p><kbd data-k="g">g</kbd> <kbd data-k="G">G</kbd><span>top · bottom</span></p>
-            <p><kbd data-k="/">/</kbd> <kbd>ctrl+k</kbd><span>command palette</span></p>
-            <p><kbd data-k="d">d</kbd><span>drive the demo</span></p>
-            <p><kbd data-k="i">i</kbd><span>open the shell</span></p>
-            <p><kbd data-k="y">y</kbd><span>copy build command</span></p>
-            <p><kbd data-k="?">?</kbd><span>this list</span></p>
-            <p><kbd data-k="esc">esc</kbd><span>let go of the demo or shell</span></p>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- 7 · faq -->
+    <!-- 5 · faq -->
     <section id="faq" class="sec" data-name="faq">
-      <div class="pane" data-title="7 faq" data-title-r="enter or click to expand">
+      <div class="pane" data-title="5 faq" data-title-r="enter or click · ? for all keys">
         <div class="faq" id="faq-list">
-          <div class="qa rv"><button type="button" class="q" aria-expanded="false"><span class="ar">▸</span> Does it replace pacman or yay?</button><div class="a"><div><p>No. It reads pacman's database files to show you what's there. Every change is a plain <code>pacman</code>, <code>yay</code> or <code>paru</code> command that you see before it runs.</p></div></div></div>
-          <div class="qa rv"><button type="button" class="q" aria-expanded="false"><span class="ar">▸</span> Does it need root?</button><div class="a"><div><p>No. pacpad runs as you. Write actions go through <code>sudo pacman</code> or your AUR helper, which asks for your password inside pacpad's screen.</p></div></div></div>
-          <div class="qa rv"><button type="button" class="q" aria-expanded="false"><span class="ar">▸</span> Can I try it without changing anything?</button><div class="a"><div><p>Yes. Run <code>pacpad --dry-run</code>. Every write shows the command it would run in a <code>[dry-run] would run: …</code> banner and runs nothing, and launcher writes in the Apps tab are skipped too.</p></div></div></div>
-          <div class="qa rv"><button type="button" class="q" aria-expanded="false"><span class="ar">▸</span> Will it touch launchers I made some other way?</button><div class="a"><div><p>No. It only lists, edits and removes <code>.desktop</code> files carrying its own <code>X-PacPad-Managed=true</code> marker, named <code>pacpad-&lt;name&gt;.desktop</code>.</p></div></div></div>
-          <div class="qa rv"><button type="button" class="q" aria-expanded="false"><span class="ar">▸</span> Do I need omarchy?</button><div class="a"><div><p>No. It's built in that spirit, but any Arch or Arch-based system with pacman works. Webapps need a Chromium-family browser because they use <code>--app</code> mode, which Firefox doesn't have.</p></div></div></div>
-          <div class="qa rv"><button type="button" class="q" aria-expanded="false"><span class="ar">▸</span> Where does it keep its config?</button><div class="a"><div><p><code>~/.config/pacpad/config.toml</code>, and every key is optional: <code>browser</code>, <code>terminal</code> and <code>aur_helper</code>. The package index cache lives in <code>~/.cache/pacpad/index.bin</code>.</p></div></div></div>
-          <div class="qa rv"><button type="button" class="q" aria-expanded="false"><span class="ar">▸</span> What does the Updates tab do?</button><div class="a"><div><p>It lists installed repo packages with a newer version in your sync databases, old and new side by side, compared the way pacman's own <code>vercmp</code> does. Select some and press <kbd>Enter</kbd> to update just those, or <kbd>u</kbd> for a full system update. <code>pacpad updates</code> prints the same list for scripts and status bars.</p></div></div></div>
-          <div class="qa rv"><button type="button" class="q" aria-expanded="false"><span class="ar">▸</span> How small can my terminal be?</button><div class="a"><div><p>60 columns by 12 rows. Below that, pacpad asks you to make the window bigger instead of drawing a broken layout.</p></div></div></div>
+          <div class="qa rv"><button type="button" class="q" aria-expanded="false"><span class="ar">▸</span> Which Arch-based distros does it work on?</button><div class="a"><div><p>Any Arch-based distribution using <code>pacman</code> — including <b>Arch Linux, CachyOS, EndeavourOS, Garuda, Manjaro, Omarchy, ArcoLinux, Artix, and SteamOS</b>. pacpad parses <code>/etc/pacman.conf</code> directly (expanding <code>Include</code> lines and custom repos like <code>[cachyos]</code> or <code>[chaotic-aur]</code>) and reads both gzip and zstd databases without linking <code>libalpm</code>.</p></div></div></div>
+          <div class="qa rv"><button type="button" class="q" aria-expanded="false"><span class="ar">▸</span> How does the Pac-Man overlay handle interactive prompts?</button><div class="a"><div><p>Sudo passwords, pacman's <code>Proceed with installation?</code>, provider choices and <code>gum</code> Yes/No questions render as native pacpad cards. Any unexpected prompt or full-screen tool (like PKGBUILD review) hands straight over to the embedded terminal and returns once output flows again. Press <kbd>l</kbd> to view the terminal anytime, <kbd>F2</kbd> to return, and <kbd>Shift+PgUp</kbd>/<kbd>PgDn</kbd> to scroll 5,000 lines.</p></div></div></div>
+          <div class="qa rv"><button type="button" class="q" aria-expanded="false"><span class="ar">▸</span> Does it touch launchers I made outside pacpad?</button><div class="a"><div><p>No. pacpad only edits or deletes its own <code>pacpad-*.desktop</code> files marked <code>X-PacPad-Managed=true</code>, so desktop entries you created elsewhere are never altered.</p></div></div></div>
+          <div class="qa rv"><button type="button" class="q" aria-expanded="false"><span class="ar">▸</span> Why does Update Selected warn about partial upgrades?</button><div class="a"><div><p>Arch-based systems don't support partial upgrades: upgrading one package against newer sync DBs can pull in a shared library that skipped packages weren't rebuilt against. Press <kbd>u</kbd> for a full system update (<code>pacman -Syu</code> / <code>yay -Syu</code>).</p></div></div></div>
+          <div class="qa rv"><button type="button" class="q" aria-expanded="false"><span class="ar">▸</span> Can I disable animations, colors, or special glyphs?</button><div class="a"><div><p>Yes. Pass <code>--no-anim</code> (or <code>animations = false</code>) to freeze every animation and skip the splash, <code>--no-overlay</code> for the raw terminal, <code>ascii_glyphs = true</code> to swap <code>ᗧ ᗣ ●</code> for <code>C &amp; o</code>, and <code>NO_COLOR=1</code> or <code>theme = "mono"</code> for grayscale.</p></div></div></div>
+          <div class="qa rv"><button type="button" class="q" aria-expanded="false"><span class="ar">▸</span> Can I try it without changing anything on my system?</button><div class="a"><div><p>Run <code>pacpad --dry-run</code>. Every package and launcher write shows what it would do and changes nothing. Minimum terminal size is 60×12.</p></div></div></div>
         </div>
       </div>
     </section>
 
     <footer class="site-foot">
-      <span>pacpad 0.1.0 · Apache-2.0 · <a href="https://github.com/ric-v/pacpad">github.com/ric-v/pacpad</a> · <a href="https://github.com/ric-v/pacpad/issues">issues</a></span>
-      <span>made by <a href="https://me.astrx.dev/">Richie Varghese</a> · one of the small tools on <a href="https://astrx.dev/">astrx.dev</a></span>
+      <span><span class="c-y">ᗧ</span> pacpad 0.1.0 · Apache-2.0 · <a href="https://github.com/ric-v/pacpad">github.com/ric-v/pacpad</a> · <a href="https://github.com/ric-v/pacpad/issues">issues</a></span>
+      <span>made by <a href="https://me.astrx.dev/">Richie Varghese</a> · <a href="https://astrx.dev/">astrx.dev</a></span>
     </footer>
   </main>
 
-  <!-- status line, vim style -->
+  <!-- vim-style status bar with live scroll-eating chomper pellet track -->
   <div class="status" id="status" aria-hidden="true">
     <span class="mode" id="mode">NORMAL</span>
     <span class="hints" id="hints"></span>
+    <span class="scroll-track" id="scroll-track" aria-hidden="true"></span>
     <span class="pos"><span id="pos-name">pacpad</span> <span id="pos-pct">top</span></span>
   </div>
 
@@ -313,7 +374,7 @@
   <div class="ov" id="palette" hidden>
     <div class="pal" role="dialog" aria-modal="true" aria-label="Command palette">
       <div class="pal-t">Search</div>
-      <label class="pal-in"><span class="c-d">Search:</span> <span class="c-a">›</span> <input id="pal-q" autocomplete="off" spellcheck="false" aria-label="Search commands and sections" aria-controls="pal-list" /></label>
+      <label class="pal-in"><span class="c-d">Search:</span> <span class="c-a">›</span> <input id="pal-q" autocomplete="off" spellcheck="false" aria-label="Search commands, themes and packages" aria-controls="pal-list" /></label>
       <ul class="pal-list" id="pal-list" role="listbox"></ul>
       <div class="pal-f"><span><kbd>↑↓</kbd> nav</span><span><kbd>enter</kbd> run</span><span><kbd>esc</kbd> close</span><span class="pal-n" id="pal-n"></span></div>
     </div>
@@ -324,21 +385,23 @@
     <div class="pal helpbox" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts">
       <div class="pal-t">Keybindings</div>
       <div class="help-cols">
-        <div><h3 class="c-a">site</h3>
-          <p><kbd>1</kbd>-<kbd>7</kbd><span>jump to section</span></p>
+        <div>
+          <h3 class="c-a">this website</h3>
+          <p><kbd>1</kbd>-<kbd>5</kbd><span>jump to section</span></p>
           <p><kbd>j</kbd> <kbd>k</kbd><span>next · previous panel</span></p>
-          <p><kbd>g</kbd> <kbd>G</kbd><span>top · bottom</span></p>
+          <p><kbd>t</kbd><span>cycle theme (washi · arcade · night · mono)</span></p>
           <p><kbd>/</kbd> <kbd>ctrl+k</kbd><span>command palette</span></p>
-          <p><kbd>y</kbd><span>copy build command</span></p>
-          <p><kbd>?</kbd><span>this help</span></p>
+          <p><kbd>d</kbd> <kbd>i</kbd><span>drive demo · open shell</span></p>
+          <p><kbd>y</kbd> <kbd>?</kbd><span>copy build · this help</span></p>
         </div>
-        <div><h3 class="c-a">demo &amp; shell</h3>
-          <p><kbd>d</kbd><span>drive the demo</span></p>
-          <p><kbd>a</kbd><span>toggle demo autoplay</span></p>
-          <p><kbd>i</kbd><span>type in the shell</span></p>
-          <p><kbd>^X</kbd> <kbd>:q</kbd><span>leave nano · vim in the shell</span></p>
-          <p><kbd>esc</kbd><span>let go, back to the page</span></p>
-          <p><kbd>enter</kbd><span>open the focused panel</span></p>
+        <div>
+          <h3 class="c-y">inside pacpad (demo &amp; TUI)</h3>
+          <p><kbd>1</kbd>-<kbd>4</kbd> <kbd>tab</kbd><span>Installed · Search · Apps · Updates</span></p>
+          <p><kbd>←→</kbd> <kbd>O</kbd><span>cycle filter · remove all orphans</span></p>
+          <p><kbd>u</kbd> <kbd>enter</kbd><span>full system update · install / upgrade</span></p>
+          <p><kbd>l</kbd> <kbd>F2</kbd><span>overlay ↔ live terminal</span></p>
+          <p><kbd>a</kbd> <kbd>t</kbd> <kbd>e</kbd> <kbd>d</kbd><span>add webapp / TUI · edit · remove</span></p>
+          <p><kbd>F1</kbd> <kbd>esc</kbd><span>TUI help · release focus</span></p>
         </div>
       </div>
       <div class="pal-f"><span><kbd>esc</kbd> <kbd>?</kbd> close</span><span>the mouse works everywhere too</span></div>

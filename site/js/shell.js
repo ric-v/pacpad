@@ -21,13 +21,19 @@
     "A terminal app manager for Arch", "",
     "<b>Usage:</b> pacpad [OPTIONS] [COMMAND]", "",
     "<b>Commands:</b>",
-    "  <a>search</a>  Search installed + repo packages by name or description",
-    "  <a>webapp</a>  Manage pacpad-created webapp launchers",
-    "  <a>tui</a>     Manage pacpad-created TUI-app launchers",
-    "  <a>help</a>    Print this message or the help of the given subcommand(s)", "",
+    "  <a>search</a>   Search installed + repo packages by name or description",
+    "  <a>updates</a>  List installed packages with a newer version in the repos",
+    "  <a>info</a>     Show one package's version, repo, description, URL, reason and sizes",
+    "  <a>list</a>     Print installed package names, one per line, for piping",
+    "  <a>webapp</a>   Manage pacpad-created webapp launchers",
+    "  <a>tui</a>      Manage pacpad-created TUI-app launchers",
+    "  <a>help</a>     Print this message or the help of the given subcommand(s)", "",
     "<b>Options:</b>",
-    "      <a>--pacman-conf</a> &lt;PACMAN_CONF&gt;  Path to pacman.conf, for testing against a fixture without root [default: /etc/pacman.conf]",
+    "      <a>--pacman-conf</a> &lt;PACMAN_CONF&gt;  Path to pacman.conf [default: /etc/pacman.conf]",
     "      <a>--dry-run</a>                    Print the command any write action would run, and run nothing",
+    "      <a>--no-aur</a>                     Don't query the AUR from the Search tab",
+    "      <a>--no-anim</a>                    Freeze every animation and skip the startup splash",
+    "      <a>--no-overlay</a>                 Show raw terminal instead of the animated Pac-Man overlay",
     "  <a>-h</a>, <a>--help</a>                       Print help",
     "  <a>-V</a>, <a>--version</a>                    Print version"
   ].map(function (l) { return l.replace(/<a>/g, '<span class="c-a">').replace(/<\/a>/g, "</span>").replace(/<b>/g, '<span class="B">').replace(/<\/b>/g, "</span>"); });
@@ -35,19 +41,21 @@
   var GUIDE = [
     ["the repo", ""],
     ["ls -la · cd src · tree -L 2", "walk the real ric-v/pacpad tree"],
-    ["cat Cargo.toml · less src/cli.rs", "read files, fetched live from GitHub"],
+    ["cat Cargo.toml · less src/ui/running.rs", "read files, fetched live from GitHub"],
     ["nano README.md · vim src/main.rs", "edit them (saves stay in this tab)"],
     ["grep -rn REMOVE src · find . -name '*.rs'", "search it"],
     ["git log · git status · git diff", "after you edit something"],
     ["cargo test · cargo run", "real test names, then the demo"],
     ["pacpad", ""],
-    ["pacpad search editor", "the headless search"],
+    ["pacpad updates · pacpad updates --count", "vercmp diffs (exit 0 if any, 2 if none)"],
+    ["pacpad info ripgrep · pacpad list --orphans", "headless inspection & piping"],
+    ["pacpad search editor", "headless fuzzy search"],
     ["pacpad webapp add Notion https://notion.so", "lands in the demo's Apps tab"],
     ["pacpad --help · pacpad --dry-run …", ""],
     ["the box", ""],
-    ["pacman -Qe · pacman -Qi glibc · pacman -Qdt", "queries against the demo's db"],
-    ["cat ~/.config/pacpad/config.toml", ""],
-    ["ls ~/.local/share/applications", "the launchers pacpad owns"],
+    ["pacman -Qe · pacman -Qu · pacman -Qdt", "queries against the demo's db"],
+    ["cat ~/.config/pacpad/config.toml", "theme, overlay, animations & tool opts"],
+    ["ls ~/.cache/pacpad/logs", "transaction logs (newest 20 kept)"],
     ["fastfetch · history · clear", ""]
   ];
 
@@ -275,7 +283,7 @@
   S.complete = function () {
     var v = this.input.value, ws = v.split(" "), last = ws[ws.length - 1], self = this, opts;
     if (ws.length === 1) opts = COMMANDS.filter(function (c) { return c.indexOf(last) === 0; }).map(function (c) { return c + " "; });
-    else if (ws[0] === "pacpad" && ws.length === 2) opts = ["search ", "webapp ", "tui ", "--help", "--version", "--dry-run "].filter(function (c) { return c.indexOf(last) === 0; });
+    else if (ws[0] === "pacpad" && ws.length === 2) opts = ["search ", "updates ", "info ", "list ", "webapp ", "tui ", "--help", "--version", "--dry-run ", "--no-aur ", "--no-anim ", "--no-overlay "].filter(function (c) { return c.indexOf(last) === 0; });
     else if (ws[0] === "git" && ws.length === 2) opts = ["status", "log", "diff", "branch", "remote", "show"].filter(function (c) { return c.indexOf(last) === 0; }).map(function (c) { return c + " "; });
     else if (ws[0] === "cargo" && ws.length === 2) opts = ["build", "run", "test", "check", "clippy", "fmt"].filter(function (c) { return c.indexOf(last) === 0; }).map(function (c) { return c + " "; });
     else {
@@ -953,6 +961,11 @@
         ["/usr/", "/usr/bin/", "/usr/bin/" + p2.name, "/usr/share/", "/usr/share/doc/" + p2.name + "/README.md", "/usr/share/licenses/" + p2.name + "/LICENSE", "/usr/share/man/man1/" + p2.name + ".1.gz"].forEach(function (x) { o.html('<span class="B">' + esc(p2.name) + "</span> " + esc(x)); });
         return;
       }
+      if (f.indexOf("u") >= 0) {
+        var ups = PP.updates();
+        ups.forEach(function (p) { o.html('<span class="B">' + esc(p.name) + '</span> <span class="c-d">' + esc(p.version) + '</span> -&gt; <span class="c-g B">' + esc(p.update) + "</span>"); });
+        return ups.length > 0;
+      }
       if (f.indexOf("s") >= 0) return this.pacSearch(args.join(" "), o, true);
       var list = all.filter(function (p) {
         if (f.indexOf("e") >= 0 && p.reason !== "explicit") return false;
@@ -991,12 +1004,49 @@
   // ------------------------------------------------------------- pacpad's own CLI
   S.pacpad = function (a, o) {
     var dry = false;
-    a = a.filter(function (x) { if (x === "--dry-run") { dry = true; return false; } return true; });
+    a = a.filter(function (x) {
+      if (x === "--dry-run") { dry = true; return false; }
+      if (x === "--no-aur" || x === "--no-anim" || x === "--no-overlay") return false;
+      return true;
+    });
     var pc = a.indexOf("--pacman-conf"); if (pc >= 0) a.splice(pc, 2);
     var sub = a[0];
     if (!sub) { o.html('<span class="c-d">opening pacpad…</span>'); if (this.opts.onLaunch) this.opts.onLaunch(); return; }
     if (sub === "-h" || sub === "--help" || sub === "help") { HELP.forEach(function (l) { o.html(l); }); return; }
     if (sub === "-V" || sub === "--version") { o.text("pacpad 0.1.0"); return; }
+    if (sub === "updates") {
+      var ups = PP.updates(), countOnly = a.indexOf("--count") >= 0;
+      if (countOnly) { o.text(String(ups.length)); return ups.length > 0; }
+      ups.forEach(function (p) { o.html('<span class="B">' + esc(p.name) + '</span> <span class="c-d">' + esc(p.version) + '</span> -&gt; <span class="c-g B">' + esc(p.update) + "</span>"); });
+      return ups.length > 0;
+    }
+    if (sub === "info") {
+      var nm = a[1];
+      if (!nm) return this.usage("info", "&lt;PACKAGE&gt;", o);
+      var p = PP.find(nm);
+      if (!p) { o.html('<span class="c-r B">Error:</span> package ' + esc(JSON.stringify(nm)) + " not found"); return false; }
+      var kv = function (k, v, cls) { o.html('<span class="c-f">' + esc(pad(k, 16)) + '</span>: ' + (cls ? '<span class="' + cls + '">' + esc(v) + "</span>" : esc(v))); };
+      kv("Name", p.name, "B");
+      kv("Version", p.version);
+      if (p.update) kv("Update", p.update + " available", "c-g B");
+      kv("Repository", p.repo === "aur" ? "foreign (not in any configured repo)" : p.repo);
+      kv("Description", p.desc);
+      kv("URL", p.url, "c-a");
+      kv("Reason", p.installed ? (p.reason === "explicit" ? "explicit" : p.orphan ? "dependency (orphan)" : "dependency") : "not installed");
+      kv("Installed Size", p.size >= 1 ? p.size.toFixed(1) + " MiB" : Math.round(p.size * 1024) + " KiB");
+      return;
+    }
+    if (sub === "list") {
+      var F = flags(a.slice(1)).f;
+      PP.packages.filter(function (p) {
+        if (F.explicit) return p.reason === "explicit";
+        if (F.deps) return p.reason === "dependency";
+        if (F.foreign) return p.repo === "aur";
+        if (F.orphans) return !!p.orphan;
+        return true;
+      }).forEach(function (p) { o.text(p.name); });
+      return;
+    }
     if (sub === "search") {
       var all = a.indexOf("--all") >= 0, q = a.slice(1).filter(function (x) { return x !== "--all"; }).join(" ");
       if (!q) return this.usage("search", "&lt;QUERY&gt;", o);
