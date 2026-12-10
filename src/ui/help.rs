@@ -68,6 +68,16 @@ const SECTIONS: &[Section] = &[
             ("e / d", "edit / remove"),
         ],
     },
+    Section {
+        title: "While a command runs",
+        bindings: &[
+            ("l", "show the terminal"),
+            ("F2", "back to the animation"),
+            ("shift+pgup/pgdn", "scroll the terminal"),
+            ("y / n / enter", "answer pacman's question"),
+            ("ctrl+c", "cancel the command"),
+        ],
+    },
 ];
 
 pub fn render(frame: &mut Frame, area: Rect) {

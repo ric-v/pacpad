@@ -30,6 +30,23 @@ pub struct Config {
     /// following the current Omarchy theme. On by default. Ignored
     /// elsewhere.
     pub omarchy_theme: Option<bool>,
+    /// A built-in palette: `"washi"` (default), `"arcade"` or
+    /// `"mono"`. Wins over the Omarchy theme; `NO_COLOR` wins over
+    /// both.
+    pub theme: Option<String>,
+    /// `false` freezes every animation on its resting frame and skips
+    /// the startup splash (same as `--no-anim`). On by default.
+    pub animations: Option<bool>,
+    /// `true` draws the mascot with plain ASCII (`C`, `&`, `o`) for
+    /// fonts that lack the `ᗧ ᗣ` glyphs. Off by default.
+    pub ascii_glyphs: Option<bool>,
+    /// `false` shows package transactions as the raw terminal from the
+    /// start, instead of the animated overlay. On by default.
+    pub overlay: Option<bool>,
+    /// `false` keeps the system language for pacman's messages while
+    /// the overlay is on. By default pacpad runs transactions with
+    /// `LC_MESSAGES=C` so it can recognise pacman's prompts.
+    pub overlay_english: Option<bool>,
 }
 
 impl Config {
@@ -95,6 +112,25 @@ mod tests {
         let path = dir.join("config.toml");
         std::fs::write(&path, "aur_search = false\n").unwrap();
         assert_eq!(Config::load_from(&path).aur_search, Some(false));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn parses_look_and_overlay_settings() {
+        let dir = std::env::temp_dir().join(format!("pacpad-cfg-look-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        std::fs::write(
+            &path,
+            "theme = \"arcade\"\nanimations = false\nascii_glyphs = true\noverlay = false\noverlay_english = false\n",
+        )
+        .unwrap();
+        let cfg = Config::load_from(&path);
+        assert_eq!(cfg.theme.as_deref(), Some("arcade"));
+        assert_eq!(cfg.animations, Some(false));
+        assert_eq!(cfg.ascii_glyphs, Some(true));
+        assert_eq!(cfg.overlay, Some(false));
+        assert_eq!(cfg.overlay_english, Some(false));
         std::fs::remove_dir_all(&dir).ok();
     }
 

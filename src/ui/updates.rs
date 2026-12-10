@@ -30,6 +30,16 @@ pub fn render_subheader(frame: &mut Frame, area: Rect, state: &AppState) {
             theme::fg_dim()
         }),
     )];
+    if count > 0 {
+        // One pellet per pending update, capped so a big backlog
+        // doesn't push the rest of the line away.
+        let shown = count.min(24);
+        let mut pellets = format!("  {}", super::glyphs::power_pellet().repeat(shown));
+        if count > shown {
+            pellets.push('…');
+        }
+        spans.push(Span::styled(pellets, Style::default().fg(theme::amber())));
+    }
     let checked = state.updates.checked.len();
     if checked > 0 {
         spans.push(Span::styled(
@@ -57,7 +67,17 @@ pub fn render_body(frame: &mut Frame, area: Rect, state: &AppState) {
         Layout::horizontal([Constraint::Min(10), Constraint::Length(detail_width)]).split(area);
 
     if state.updates.visible.is_empty() {
+        let mouth = super::glyphs::mouth_open(state.tick, 12);
+        let z = if mouth { "z" } else { "z z" };
         let lines = vec![
+            Line::default(),
+            Line::from(vec![
+                Span::styled(
+                    super::glyphs::chomper(true),
+                    Style::default().fg(theme::yellow()),
+                ),
+                Span::styled(format!(" {z:<3}"), Style::default().fg(theme::fg_faint())),
+            ]),
             Line::default(),
             Line::styled(
                 "Everything is up to date",
@@ -102,7 +122,7 @@ fn render_table(frame: &mut Frame, area: Rect, state: &AppState) {
         .collect();
 
     let widths = [
-        Constraint::Length(3),
+        Constraint::Length(1),
         Constraint::Min(10),
         Constraint::Length(14),
         Constraint::Length(2),
@@ -113,6 +133,7 @@ fn render_table(frame: &mut Frame, area: Rect, state: &AppState) {
     let table = Table::new(rows, widths)
         .header(header)
         .column_spacing(1)
+        .highlight_symbol(super::row_marker(state.tick))
         .row_highlight_style(
             Style::default()
                 .bg(theme::accent())
@@ -138,7 +159,7 @@ fn update_row(entry: &PackageEntry, checked: bool) -> Row<'static> {
     let repo = entry.repo().map(|r| format!("[{r}]")).unwrap_or_default();
 
     Row::new(vec![
-        Cell::from(if checked { "[x]" } else { "[ ]" }),
+        super::check_cell(checked),
         Cell::from(Span::styled(
             entry.name.clone(),
             Style::default().fg(theme::fg()),

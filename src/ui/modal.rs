@@ -30,8 +30,13 @@ pub fn render(frame: &mut Frame, area: Rect, modal: &Modal) {
     } else {
         theme::accent()
     };
+    let title_text = if modal.is_guarded() {
+        format!(" {} {} ", super::glyphs::ghost(), title_for(modal))
+    } else {
+        format!(" {} ", title_for(modal))
+    };
     let title = Line::from(vec![Span::styled(
-        format!(" {} ", title_for(modal)),
+        title_text,
         Style::default()
             .fg(theme::bg())
             .bg(accent_color)
@@ -124,7 +129,21 @@ pub fn render(frame: &mut Frame, area: Rect, modal: &Modal) {
                     .fg(theme::red())
                     .add_modifier(Modifier::BOLD),
             ),
-            Span::styled("█", Style::default().fg(theme::red())),
+            // Each typed letter eats a pellet: the chomper sits after
+            // what's typed, a pellet for every letter still to go.
+            Span::styled(
+                super::glyphs::chomper(true),
+                Style::default().fg(theme::yellow()),
+            ),
+            Span::styled(
+                super::glyphs::pellet().repeat(
+                    CONFIRMATION_PHRASE
+                        .chars()
+                        .count()
+                        .saturating_sub(modal.typed.chars().count()),
+                ),
+                Style::default().fg(theme::fg_faint()),
+            ),
         ]));
         lines.push(Line::default());
     }

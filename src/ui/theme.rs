@@ -70,6 +70,46 @@ impl Palette {
         yellow: Color::Rgb(216, 174, 52),
     };
 
+    /// A high-contrast arcade look: neon on black, blue walls for
+    /// borders. Opt-in with `theme = "arcade"`.
+    pub const ARCADE: Palette = Palette {
+        bg: Color::Rgb(0, 0, 0),
+        fg: Color::Rgb(236, 236, 236),
+        fg_dim: Color::Rgb(168, 168, 184),
+        fg_faint: Color::Rgb(98, 98, 128),
+        border: Color::Rgb(40, 52, 214),
+        accent: Color::Rgb(72, 112, 255),
+        green: Color::Rgb(64, 224, 128),
+        amber: Color::Rgb(255, 176, 72),
+        red: Color::Rgb(255, 72, 72),
+        yellow: Color::Rgb(255, 226, 0),
+    };
+
+    /// Grayscale only, for `NO_COLOR` or `theme = "mono"`: every role
+    /// is a shade of gray, so status still reads through brightness.
+    pub const MONO: Palette = Palette {
+        bg: Color::Black,
+        fg: Color::White,
+        fg_dim: Color::Gray,
+        fg_faint: Color::DarkGray,
+        border: Color::DarkGray,
+        accent: Color::White,
+        green: Color::White,
+        amber: Color::Gray,
+        red: Color::White,
+        yellow: Color::White,
+    };
+
+    /// A built-in palette by its config name, case-insensitive.
+    pub fn named(name: &str) -> Option<Palette> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "washi" | "default" => Some(Palette::WASHI),
+            "arcade" => Some(Palette::ARCADE),
+            "mono" | "none" => Some(Palette::MONO),
+            _ => None,
+        }
+    }
+
     /// Maps an Omarchy theme onto pacpad's roles. Needs at least a
     /// background and a foreground; any other role the theme leaves
     /// out is derived from those two (for the neutrals) or kept from
@@ -203,6 +243,14 @@ green = "#9ece6a"
         assert!(dim > faint && faint > 0 && dim < 255);
         assert_eq!(p.red, Palette::WASHI.red);
         assert_eq!(p.accent, Palette::WASHI.accent);
+    }
+
+    #[test]
+    fn built_in_palettes_resolve_by_name() {
+        assert_eq!(Palette::named("Arcade"), Some(Palette::ARCADE));
+        assert_eq!(Palette::named("mono"), Some(Palette::MONO));
+        assert_eq!(Palette::named("washi"), Some(Palette::WASHI));
+        assert_eq!(Palette::named("neon-pink"), None);
     }
 
     #[test]

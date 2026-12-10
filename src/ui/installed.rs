@@ -28,19 +28,21 @@ pub fn render_subheader(frame: &mut Frame, area: Rect, state: &AppState) {
         if i > 0 {
             spans.push(Span::raw("  "));
         }
+        let label = if filter == InstalledFilter::Orphan {
+            format!("{} {}", super::glyphs::ghost(), filter.label())
+        } else {
+            filter.label().to_string()
+        };
         if filter == state.installed.filter {
             spans.push(Span::styled(
-                format!(" {} ", filter.label()),
+                format!(" {label} "),
                 Style::default()
                     .bg(theme::accent())
                     .fg(theme::bg())
                     .add_modifier(Modifier::BOLD),
             ));
         } else {
-            spans.push(Span::styled(
-                filter.label(),
-                Style::default().fg(theme::fg_dim()),
-            ));
+            spans.push(Span::styled(label, Style::default().fg(theme::fg_dim())));
         }
     }
 
@@ -96,15 +98,17 @@ fn render_table(frame: &mut Frame, area: Rect, state: &AppState) {
         .visible
         .iter()
         .map(|&i| {
+            let entry = &state.entries[i];
             package_row(
-                &state.entries[i],
-                state.installed.checked.contains(&state.entries[i].name),
+                entry,
+                state.installed.checked.contains(&entry.name),
+                entry.is_orphan(&state.required_names),
             )
         })
         .collect();
 
     let widths = [
-        Constraint::Length(3),
+        Constraint::Length(1),
         Constraint::Length(2),
         Constraint::Min(10),
         Constraint::Length(14),
@@ -115,6 +119,7 @@ fn render_table(frame: &mut Frame, area: Rect, state: &AppState) {
     let table = Table::new(rows, widths)
         .header(header)
         .column_spacing(1)
+        .highlight_symbol(super::row_marker(state.tick))
         .row_highlight_style(
             Style::default()
                 .bg(theme::accent())
@@ -131,9 +136,11 @@ fn render_table(frame: &mut Frame, area: Rect, state: &AppState) {
     frame.render_stateful_widget(table, area, &mut table_state);
 }
 
-fn package_row<'a>(entry: &'a PackageEntry, checked: bool) -> Row<'a> {
-    let checkbox = if checked { "[x]" } else { "[ ]" };
+fn package_row(entry: &PackageEntry, checked: bool, orphan: bool) -> Row<'_> {
     let (dot, dot_color) = match entry.reason() {
+        // Orphans are the system's ghosts: installed as a dependency of
+        // something that has since gone.
+        _ if orphan => (super::glyphs::ghost(), theme::accent()),
         Some(InstallReason::Explicit) => ("●", theme::green()),
         Some(InstallReason::Dependency) => ("○", theme::fg_faint()),
         None => (" ", theme::fg_faint()),
@@ -154,7 +161,7 @@ fn package_row<'a>(entry: &'a PackageEntry, checked: bool) -> Row<'a> {
     };
 
     Row::new(vec![
-        Cell::from(checkbox),
+        super::check_cell(checked),
         Cell::from(Span::styled(dot, Style::default().fg(dot_color))),
         Cell::from(Span::styled(
             entry.name.clone(),

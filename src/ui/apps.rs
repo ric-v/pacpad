@@ -68,7 +68,7 @@ const WALK_TRACK: u16 = 20;
 
 fn render_empty(frame: &mut Frame, area: Rect, tick: u64) {
     let (pos, mouth_open) = walk_position(tick, WALK_TRACK);
-    let glyph = if mouth_open { "ᗧ" } else { "ᗤ" };
+    let glyph = super::glyphs::chomper(mouth_open);
 
     let mascot_line = Line::from(vec![
         Span::raw(" ".repeat(pos as usize)),

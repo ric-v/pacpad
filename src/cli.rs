@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command as OsCommand, ExitCode, Stdio};
-use std::time::Duration;
+use std::time::Instant;
 
 use clap::{Parser, Subcommand};
 use crossterm::event::{self, Event, KeyEventKind};
@@ -46,6 +46,16 @@ pub struct Cli {
     /// false` in config.toml).
     #[arg(long, global = true)]
     pub no_aur: bool,
+
+    /// Freeze every animation and skip the startup splash (also
+    /// `animations = false` in config.toml).
+    #[arg(long, global = true)]
+    pub no_anim: bool,
+
+    /// Show package transactions as the raw terminal instead of the
+    /// animated overlay (also `overlay = false` in config.toml).
+    #[arg(long, global = true)]
+    pub no_overlay: bool,
 }
 
 #[derive(Subcommand)]
@@ -151,7 +161,15 @@ pub fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Some(Command::Search { query, all }) => run_search(&cli.pacman_conf, &query, all)?,
         Some(Command::Webapp { action }) => run_webapp_command(action, cli.dry_run)?,
         Some(Command::Tui { action }) => run_tui_command(action, cli.dry_run)?,
-        None => run_tui(&cli.pacman_conf, cli.dry_run, cli.no_aur)?,
+        None => run_tui(
+            &cli.pacman_conf,
+            TuiFlags {
+                dry_run: cli.dry_run,
+                no_aur: cli.no_aur,
+                no_anim: cli.no_anim,
+                no_overlay: cli.no_overlay,
+            },
+        )?,
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -260,7 +278,75 @@ fn run_info(pacman_conf: &Path, package: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn run_tui(pacman_conf: &Path, dry_run: bool, no_aur: bool) -> anyhow::Result<()> {
+/// Command-line switches that only matter to the interactive TUI.
+struct TuiFlags {
+    dry_run: bool,
+    no_aur: bool,
+    no_anim: bool,
+    no_overlay: bool,
+}
+
+/// Picks the palette: `NO_COLOR` first (it is the person's explicit
+/// wish for every program), then a `theme` named in config.toml, then
+/// the Omarchy theme when on Omarchy, else washi.
+fn choose_palette(
+    config: &Config,
+    no_color: bool,
+    omarchy: Option<crate::ui::theme::Palette>,
+) -> Option<crate::ui::theme::Palette> {
+    use crate::ui::theme::Palette;
+    if no_color {
+        return Some(Palette::MONO);
+    }
+    if let Some(p) = config.theme.as_deref().and_then(Palette::named) {
+        return Some(p);
+    }
+    omarchy
+}
+
+/// Opens a fresh log file for one transaction under the cache dir,
+/// keeping only the newest few. Best-effort: no log is not a reason to
+/// refuse to run.
+fn open_transaction_log(label: &str) -> Option<(std::fs::File, PathBuf)> {
+    const KEEP: usize = 20;
+    let dir = cache_dir().join("logs");
+    std::fs::create_dir_all(&dir).ok()?;
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        let mut logs: Vec<PathBuf> = entries
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.extension().is_some_and(|x| x == "log"))
+            .collect();
+        logs.sort();
+        let excess = (logs.len() + 1).saturating_sub(KEEP);
+        for old in logs.into_iter().take(excess) {
+            let _ = std::fs::remove_file(old);
+        }
+    }
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let slug: String = label
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect::<String>()
+        .split('-')
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join("-");
+    let path = dir.join(format!("{secs}-{slug}.log"));
+    let file = std::fs::File::create(&path).ok()?;
+    Some((file, path))
+}
+
+fn run_tui(pacman_conf: &Path, flags: TuiFlags) -> anyhow::Result<()> {
+    let TuiFlags {
+        dry_run,
+        no_aur,
+        no_anim,
+        no_overlay,
+    } = flags;
     let cfg = PacmanConfig::load(pacman_conf)?;
     let cache_path = cache_dir().join("index.bin");
     let index = alpm::load_cached(&cfg, &cache_path)?;
@@ -272,23 +358,33 @@ fn run_tui(pacman_conf: &Path, dry_run: bool, no_aur: bool) -> anyhow::Result<()
     let launcher_config = Config::load();
     let aur_helper = crate::aur::helper::detect(&launcher_config);
     let mut state = AppState::new(index, aur_helper);
+    let mut omarchy_palette = None;
     if let Some(omarchy) = crate::omarchy::Omarchy::detect() {
         if launcher_config.omarchy_theme != Some(false) {
-            if let Some(palette) = omarchy
+            omarchy_palette = omarchy
                 .theme_colors()
-                .and_then(|c| crate::ui::theme::Palette::from_omarchy(&c))
-            {
-                crate::ui::theme::init(palette);
-            }
+                .and_then(|c| crate::ui::theme::Palette::from_omarchy(&c));
         }
         let updater =
             (launcher_config.omarchy_update != Some(false)).then(|| omarchy.update_program());
         state.set_omarchy(omarchy.label(), updater);
     }
+    let no_color = std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty());
+    if let Some(palette) = choose_palette(&launcher_config, no_color, omarchy_palette) {
+        crate::ui::theme::init(palette);
+    }
+    let animate = !no_anim && launcher_config.animations != Some(false);
+    crate::ui::glyphs::set_reduced_motion(!animate);
+    crate::ui::glyphs::set_ascii(launcher_config.ascii_glyphs == Some(true));
+    let overlay = !no_overlay && launcher_config.overlay != Some(false);
+    let overlay_english = launcher_config.overlay_english != Some(false);
+
     // Only the real interactive run gets the startup splash -- see the
     // doc comment on `AppState::splash_until_tick` for why this isn't
-    // the constructor's default.
-    state.splash_until_tick = app::state::SPLASH_TICKS;
+    // the constructor's default. Reduced motion skips it.
+    if animate {
+        state.splash_until_tick = app::state::SPLASH_TICKS;
+    }
 
     let apps_dir = crate::xdg::applications_dir();
     state.apps.reload(&apps_dir);
@@ -311,12 +407,22 @@ fn run_tui(pacman_conf: &Path, dry_run: bool, no_aur: bool) -> anyhow::Result<()
     // `RunningView` snapshot taken from it each iteration.
     let mut pty: Option<crate::txn::PtySession> = None;
 
+    // Every animation reads `state.tick`, derived from wall-clock time
+    // rather than counted per loop pass: the loop also wakes for every
+    // key and mouse event, and counting passes made animations sprint
+    // whenever the person typed or moved the mouse.
+    let clock = Instant::now();
+
     while !state.should_quit {
-        state.advance_tick();
+        let now = Instant::now();
+        state.set_tick(app::state::tick_at(now.duration_since(clock)));
 
         if let Some(session) = pty.as_mut() {
-            session.poll_exit();
+            session.update(now);
             state.running = Some(session.snapshot());
+            if session.should_auto_close(now) {
+                finish_pty(&mut pty, &mut state, &cfg, &cache_path)?;
+            }
         }
 
         if let Some(worker) = &aur_worker {
@@ -333,27 +439,27 @@ fn run_tui(pacman_conf: &Path, dry_run: bool, no_aur: bool) -> anyhow::Result<()
             .terminal
             .draw(|frame| crate::ui::render(frame, &state))?;
 
-        // 90ms rather than the read path's earlier 200ms: still cheap
-        // (ratatui only repaints cells that actually changed), but
-        // fast enough that the startup splash, the result-banner fade,
-        // and a running command's own output all read as animation
-        // rather than a slideshow.
-        if event::poll(Duration::from_millis(90))? {
+        // Wake for the next animation frame, or sooner for input.
+        let wait = app::state::until_next_tick(clock.elapsed());
+        if event::poll(wait)? {
             match event::read()? {
                 Event::Key(key) if key.kind == KeyEventKind::Press => {
                     if let Some(session) = pty.as_mut() {
                         // A running (or just-finished) command owns
-                        // every keystroke -- there is no `Action` for
-                        // this, because the command, not pacpad, is
-                        // what should interpret it. See `encode_key`'s
-                        // own docs for exactly what it covers.
-                        if session.poll_exit().is_some() {
+                        // every keystroke, apart from the few the
+                        // session keeps for its own overlay, scrollback
+                        // and prompt cards (see `PtySession::handle_key`).
+                        if session.handle_key(&key) == crate::txn::KeyOutcome::Close {
                             finish_pty(&mut pty, &mut state, &cfg, &cache_path)?;
                         } else {
-                            session.write_input(&crate::txn::encode_key(&key));
+                            state.running = Some(session.snapshot());
                         }
                     } else if let Some(action) = app::input::map_key(&state, key) {
+                        let before = state.tab;
                         app::actions::apply(&mut state, action);
+                        if state.tab != before {
+                            state.tab_changed_tick = Some(state.tick);
+                        }
                     }
                 }
                 Event::Resize(cols, rows) => {
@@ -379,10 +485,18 @@ fn run_tui(pacman_conf: &Path, dry_run: bool, no_aur: bool) -> anyhow::Result<()
             } else {
                 let (cols, rows) = crossterm::terminal::size()?;
                 let (content_rows, content_cols) = crate::ui::running_content_dims(cols, rows);
+                let label = crate::txn::overlay_label(&command);
+                let opts = crate::txn::SpawnOptions {
+                    overlay: overlay && crate::txn::wants_overlay(&command),
+                    english: overlay_english,
+                    log: open_transaction_log(&label),
+                    label,
+                };
                 pty = Some(crate::txn::PtySession::spawn(
                     &command,
                     content_rows,
                     content_cols,
+                    opts,
                 )?);
             }
         }
@@ -407,11 +521,17 @@ fn finish_pty(
     cfg: &PacmanConfig,
     cache_path: &Path,
 ) -> anyhow::Result<()> {
-    let success = state.running.as_ref().and_then(|v| v.finished);
+    let view = state.running.as_ref();
+    let success = view.and_then(|v| v.finished);
+    let label = view.map(|v| v.label.clone()).unwrap_or_default();
+    let log = view.and_then(|v| v.log_path.clone());
     state.set_last_result(match success {
-        Some(true) => "done".to_string(),
-        Some(false) => "command exited with a non-zero status".to_string(),
-        None => "done".to_string(),
+        Some(false) => match log {
+            Some(path) => format!("failed: {label} -- log at {path}"),
+            None => format!("failed: {label}"),
+        },
+        Some(true) => format!("done: {label}"),
+        None => format!("stopped: {label}"),
     });
     *pty = None;
     state.running = None;

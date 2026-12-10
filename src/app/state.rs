@@ -6,6 +6,7 @@
 use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use crate::alpm::index::{Counts, PackageEntry, PackageIndex};
 use crate::alpm::search;
@@ -256,9 +257,9 @@ pub struct AppState {
     pub last_result_tick: Option<u64>,
     pub should_quit: bool,
 
-    /// Advanced by one every main-loop iteration (see
-    /// `advance_tick`) -- the single clock every animation in `ui::`
-    /// reads from. Not itself a user action, which is why it's
+    /// Animation frames since startup, from wall-clock time (see
+    /// `set_tick` and `tick_at`) -- the single clock every animation
+    /// in `ui::` reads from. Not itself a user action, which is why it's
     /// mutated directly by the main loop rather than through
     /// `Action`/`apply`, the same way `apps.reload` already is.
     pub tick: u64,
@@ -290,11 +291,30 @@ pub struct AppState {
     /// no `Action` for "a key happened while a command is running",
     /// because the command, not pacpad, is what should interpret it.
     pub running: Option<crate::txn::RunningView>,
+    /// `tick` when the active tab last changed, for the tab bar's
+    /// short chomper slide. Set by the main loop after any action.
+    pub tab_changed_tick: Option<u64>,
 }
 
 /// How long the startup splash runs before yielding to the real UI on
 /// its own, in ticks -- see `ui::splash`.
 pub const SPLASH_TICKS: u64 = 20;
+
+/// Length of one animation frame. Every animation counts in these.
+pub const TICK: Duration = Duration::from_millis(90);
+
+/// The tick a given time since startup falls in.
+pub fn tick_at(elapsed: Duration) -> u64 {
+    (elapsed.as_millis() / TICK.as_millis()) as u64
+}
+
+/// How long until the next tick starts, so the main loop can sleep
+/// exactly until the next frame (never 0: a zero poll would spin).
+pub fn until_next_tick(elapsed: Duration) -> Duration {
+    let tick_ms = TICK.as_millis();
+    let into = elapsed.as_millis() % tick_ms;
+    Duration::from_millis(((tick_ms - into) as u64).max(1))
+}
 
 impl AppState {
     pub fn new(index: PackageIndex, aur_helper: Option<String>) -> Self {
@@ -347,6 +367,7 @@ impl AppState {
             splash_until_tick: 0,
             help_open: false,
             running: None,
+            tab_changed_tick: None,
         };
         state.recompute_installed();
         state.recompute_search();
@@ -358,8 +379,10 @@ impl AppState {
     /// the one piece of state mutation the main loop does directly
     /// rather than through `Action`/`apply`, matching how it already
     /// calls `apps.reload` directly.
-    pub fn advance_tick(&mut self) {
-        self.tick = self.tick.wrapping_add(1);
+    /// Sets the clock from wall time (see `tick_at`). Never moves it
+    /// backwards.
+    pub fn set_tick(&mut self, tick: u64) {
+        self.tick = self.tick.max(tick);
     }
 
     /// Whether the startup splash should still be shown instead of the
@@ -1230,5 +1253,34 @@ mod tests {
     fn filter_cycling_wraps() {
         assert_eq!(InstalledFilter::Foreign.next(), InstalledFilter::All);
         assert_eq!(InstalledFilter::All.prev(), InstalledFilter::Foreign);
+    }
+
+    #[test]
+    fn ticks_follow_wall_time_not_loop_passes() {
+        assert_eq!(tick_at(Duration::from_millis(0)), 0);
+        assert_eq!(tick_at(Duration::from_millis(89)), 0);
+        assert_eq!(tick_at(Duration::from_millis(90)), 1);
+        assert_eq!(tick_at(Duration::from_millis(905)), 10);
+    }
+
+    #[test]
+    fn the_loop_sleeps_until_the_next_frame_but_never_zero() {
+        assert_eq!(until_next_tick(Duration::from_millis(0)), TICK);
+        assert_eq!(
+            until_next_tick(Duration::from_millis(30)),
+            Duration::from_millis(60)
+        );
+        assert_eq!(
+            until_next_tick(Duration::from_millis(89)),
+            Duration::from_millis(1)
+        );
+    }
+
+    #[test]
+    fn set_tick_never_moves_the_clock_backwards() {
+        let mut state = AppState::new(index(), None);
+        state.set_tick(10);
+        state.set_tick(4);
+        assert_eq!(state.tick, 10);
     }
 }
