@@ -470,7 +470,7 @@ mod tests {
         terminal.draw(|f| render(f, &s)).unwrap();
         let text = buffer_text(&terminal);
         assert!(text.contains("partial upgrade"), "{text}");
-        assert!(text.contains("pacman -Syu"), "{text}");
+        assert!(text.contains("u for a full system update"), "{text}");
         assert!(text.contains("sudo pacman -S --needed ripgrep"), "{text}");
 
         apply(&mut s, Action::ModalCancel);
