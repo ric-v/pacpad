@@ -12,6 +12,7 @@ pkgbase = pacpad-bin
 	optdepends = paru: install and update AUR packages
 	provides = pacpad=0.1.0
 	conflicts = pacpad
+	options = !debug
 	source_x86_64 = pacpad-0.1.0-x86_64.tar.gz::https://github.com/ric-v/pacpad/releases/download/v0.1.0/pacpad-v0.1.0-x86_64-unknown-linux-gnu.tar.gz
 	sha256sums_x86_64 = SKIP
 
