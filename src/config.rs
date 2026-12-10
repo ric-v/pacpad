@@ -22,6 +22,14 @@ pub struct Config {
     /// `false` turns off the Search tab's AUR lookups (same as
     /// `--no-aur`). On by default.
     pub aur_search: Option<bool>,
+    /// On Omarchy, `false` makes "update system" run the plain
+    /// `pacman`/AUR-helper `-Syu` instead of `omarchy-update`. On by
+    /// default. Ignored elsewhere.
+    pub omarchy_update: Option<bool>,
+    /// On Omarchy, `false` keeps pacpad's own washi palette instead of
+    /// following the current Omarchy theme. On by default. Ignored
+    /// elsewhere.
+    pub omarchy_theme: Option<bool>,
 }
 
 impl Config {
@@ -87,6 +95,18 @@ mod tests {
         let path = dir.join("config.toml");
         std::fs::write(&path, "aur_search = false\n").unwrap();
         assert_eq!(Config::load_from(&path).aur_search, Some(false));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn parses_omarchy_opt_outs() {
+        let dir = std::env::temp_dir().join(format!("pacpad-cfg-omarchy-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        std::fs::write(&path, "omarchy_update = false\nomarchy_theme = false\n").unwrap();
+        let cfg = Config::load_from(&path);
+        assert_eq!(cfg.omarchy_update, Some(false));
+        assert_eq!(cfg.omarchy_theme, Some(false));
         std::fs::remove_dir_all(&dir).ok();
     }
 }

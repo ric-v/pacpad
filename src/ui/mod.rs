@@ -16,7 +16,7 @@ mod modal;
 mod running;
 mod search;
 mod splash;
-mod theme;
+pub mod theme;
 mod updates;
 
 pub(crate) use detail::format_size;
@@ -46,7 +46,7 @@ pub fn render(frame: &mut Frame, state: &AppState) {
 
     if state.splash_active() {
         frame.render_widget(
-            Paragraph::new("").style(Style::default().bg(theme::BG)),
+            Paragraph::new("").style(Style::default().bg(theme::bg())),
             area,
         );
         splash::render(frame, area, state.tick);
@@ -56,20 +56,22 @@ pub fn render(frame: &mut Frame, state: &AppState) {
     let title = Line::from(vec![
         Span::styled(
             " pac",
-            Style::default().fg(theme::RED).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(theme::red())
+                .add_modifier(Modifier::BOLD),
         ),
         Span::styled(
             "pad ",
             Style::default()
-                .fg(theme::ACCENT)
+                .fg(theme::accent())
                 .add_modifier(Modifier::BOLD),
         ),
     ]);
 
     let outer = Block::bordered()
         .border_type(BorderType::Plain)
-        .border_style(Style::default().fg(theme::BORDER))
-        .style(Style::default().bg(theme::BG).fg(theme::FG))
+        .border_style(Style::default().fg(theme::border()))
+        .style(Style::default().bg(theme::bg()).fg(theme::fg()))
         .title(title);
     let inner = outer.inner(area);
     frame.render_widget(outer, area);
@@ -180,14 +182,18 @@ fn result_banner(state: &AppState) -> Option<(String, BannerPhase)> {
 
 fn render_result_banner(frame: &mut Frame, area: Rect, text: &str, phase: BannerPhase) {
     let is_error = text.to_ascii_lowercase().contains("error");
-    let color = if is_error { theme::RED } else { theme::GREEN };
+    let color = if is_error {
+        theme::red()
+    } else {
+        theme::green()
+    };
     let glyph = if is_error { "ᗤ" } else { "ᗧ" };
 
     let mut style = Style::default().fg(color);
     if matches!(phase, BannerPhase::Bright) {
         style = style.add_modifier(Modifier::BOLD);
     } else {
-        style = Style::default().fg(theme::FG_DIM);
+        style = Style::default().fg(theme::fg_dim());
     }
 
     let line = Line::from(vec![
@@ -209,20 +215,20 @@ fn render_tabs(frame: &mut Frame, area: Rect, state: &AppState) {
     let mut spans = Vec::new();
     for (i, tab) in Tab::ALL.into_iter().enumerate() {
         if i > 0 {
-            spans.push(Span::styled(" │ ", Style::default().fg(theme::BORDER)));
+            spans.push(Span::styled(" │ ", Style::default().fg(theme::border())));
         }
         if tab == state.tab {
             spans.push(Span::styled(
                 format!(" {} ", tab.label()),
                 Style::default()
-                    .bg(theme::ACCENT)
-                    .fg(theme::BG)
+                    .bg(theme::accent())
+                    .fg(theme::bg())
                     .add_modifier(Modifier::BOLD),
             ));
         } else {
             spans.push(Span::styled(
                 format!(" {} ", tab.label()),
-                Style::default().fg(theme::FG_DIM),
+                Style::default().fg(theme::fg_dim()),
             ));
         }
     }
@@ -235,7 +241,7 @@ fn render_tabs(frame: &mut Frame, area: Rect, state: &AppState) {
     frame.render_widget(
         Paragraph::new(Line::styled(
             state.host_label.clone(),
-            Style::default().fg(theme::FG_FAINT),
+            Style::default().fg(theme::fg_faint()),
         ))
         .alignment(ratatui::layout::Alignment::Right),
         cols[1],
@@ -255,7 +261,7 @@ pub(super) fn divider_line(width: u16, tee: Option<(u16, char)>) -> Line<'static
     }
     Line::styled(
         chars.into_iter().collect::<String>(),
-        Style::default().fg(theme::BORDER),
+        Style::default().fg(theme::border()),
     )
 }
 
@@ -266,48 +272,48 @@ fn render_divider(frame: &mut Frame, area: Rect, tee: Option<(u16, char)>) {
 fn render_footer(frame: &mut Frame, area: Rect, state: &AppState) {
     let hints: &[(&str, ratatui::style::Color, &str)] = match state.tab {
         Tab::Installed => &[
-            ("↑↓/jk", theme::FG_FAINT, "nav"),
-            ("←→/hl", theme::FG_FAINT, "filter"),
-            ("space", theme::FG_FAINT, "select"),
-            ("i", theme::GREEN, "install"),
-            ("d", theme::RED, "remove"),
-            ("r", theme::ACCENT, "reinstall"),
-            ("e", theme::FG_FAINT, "explicit"),
-            ("D", theme::FG_FAINT, "as dep"),
-            ("u", theme::AMBER, "update"),
-            ("f", theme::FG_FAINT, "files"),
-            ("o", theme::FG_FAINT, "url"),
-            ("O", theme::RED, "orphans"),
-            ("s", theme::FG_FAINT, "sort"),
-            ("/", theme::FG_FAINT, "search"),
-            ("q", theme::FG_FAINT, "quit"),
+            ("↑↓/jk", theme::fg_faint(), "nav"),
+            ("←→/hl", theme::fg_faint(), "filter"),
+            ("space", theme::fg_faint(), "select"),
+            ("i", theme::green(), "install"),
+            ("d", theme::red(), "remove"),
+            ("r", theme::accent(), "reinstall"),
+            ("e", theme::fg_faint(), "explicit"),
+            ("D", theme::fg_faint(), "as dep"),
+            ("u", theme::amber(), "update"),
+            ("f", theme::fg_faint(), "files"),
+            ("o", theme::fg_faint(), "url"),
+            ("O", theme::red(), "orphans"),
+            ("s", theme::fg_faint(), "sort"),
+            ("/", theme::fg_faint(), "search"),
+            ("q", theme::fg_faint(), "quit"),
         ],
         Tab::Search => &[
-            ("↑↓", theme::FG_FAINT, "nav"),
-            ("type", theme::FG_FAINT, "to search"),
-            ("space", theme::FG_FAINT, "select"),
-            ("enter", theme::GREEN, "install"),
-            ("esc", theme::FG_FAINT, "clear"),
-            ("tab", theme::FG_FAINT, "switch"),
+            ("↑↓", theme::fg_faint(), "nav"),
+            ("type", theme::fg_faint(), "to search"),
+            ("space", theme::fg_faint(), "select"),
+            ("enter", theme::green(), "install"),
+            ("esc", theme::fg_faint(), "clear"),
+            ("tab", theme::fg_faint(), "switch"),
         ],
         Tab::Apps => &[
-            ("↑↓/jk", theme::FG_FAINT, "nav"),
-            ("a", theme::GREEN, "add webapp"),
-            ("t", theme::GREEN, "add tui app"),
-            ("enter", theme::ACCENT, "launch"),
-            ("e", theme::FG_FAINT, "edit"),
-            ("d", theme::RED, "remove"),
-            ("tab", theme::FG_FAINT, "switch"),
-            ("q", theme::FG_FAINT, "quit"),
+            ("↑↓/jk", theme::fg_faint(), "nav"),
+            ("a", theme::green(), "add webapp"),
+            ("t", theme::green(), "add tui app"),
+            ("enter", theme::accent(), "launch"),
+            ("e", theme::fg_faint(), "edit"),
+            ("d", theme::red(), "remove"),
+            ("tab", theme::fg_faint(), "switch"),
+            ("q", theme::fg_faint(), "quit"),
         ],
         Tab::Updates => &[
-            ("↑↓/jk", theme::FG_FAINT, "nav"),
-            ("space", theme::FG_FAINT, "select"),
-            ("enter", theme::GREEN, "update selected"),
-            ("u", theme::AMBER, "update all"),
-            ("o", theme::FG_FAINT, "url"),
-            ("tab", theme::FG_FAINT, "switch"),
-            ("q", theme::FG_FAINT, "quit"),
+            ("↑↓/jk", theme::fg_faint(), "nav"),
+            ("space", theme::fg_faint(), "select"),
+            ("enter", theme::green(), "update selected"),
+            ("u", theme::amber(), "update all"),
+            ("o", theme::fg_faint(), "url"),
+            ("tab", theme::fg_faint(), "switch"),
+            ("q", theme::fg_faint(), "quit"),
         ],
     };
 
@@ -317,12 +323,12 @@ fn render_footer(frame: &mut Frame, area: Rect, state: &AppState) {
             format!(" {key} "),
             Style::default()
                 .bg(*bg)
-                .fg(theme::BG)
+                .fg(theme::bg())
                 .add_modifier(Modifier::BOLD),
         ));
         spans.push(Span::styled(
             format!(" {label}  "),
-            Style::default().fg(theme::FG_DIM),
+            Style::default().fg(theme::fg_dim()),
         ));
     }
     frame.render_widget(Paragraph::new(Line::from(spans)), area);
@@ -331,7 +337,7 @@ fn render_footer(frame: &mut Frame, area: Rect, state: &AppState) {
 fn render_too_small(frame: &mut Frame, area: Rect) {
     frame.render_widget(
         Paragraph::new("pacpad needs at least 60x12")
-            .style(Style::default().bg(theme::BG).fg(theme::RED))
+            .style(Style::default().bg(theme::bg()).fg(theme::red()))
             .alignment(ratatui::layout::Alignment::Center),
         area,
     );
@@ -561,8 +567,8 @@ mod tests {
                 println!("{line}");
             }
             // Verify borders and background use the sumi-e palette
-            assert_eq!(buffer.cell((0, 0)).unwrap().fg, theme::BORDER);
-            assert_eq!(buffer.cell((0, 0)).unwrap().bg, theme::BG);
+            assert_eq!(buffer.cell((0, 0)).unwrap().fg, theme::border());
+            assert_eq!(buffer.cell((0, 0)).unwrap().bg, theme::bg());
         }
 
         // Also test rendering the Help popup
@@ -594,7 +600,7 @@ mod tests {
             let popup_left_x = (100 - 60) / 2;
             assert_eq!(
                 buffer_help.cell((popup_left_x, popup_top_y)).unwrap().fg,
-                theme::ACCENT
+                theme::accent()
             );
         }
     }

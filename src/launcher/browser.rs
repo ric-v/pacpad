@@ -250,6 +250,7 @@ mod tests {
             terminal: None,
             aur_helper: None,
             aur_search: None,
+            ..Default::default()
         };
         let resolved = resolve(&cfg).unwrap();
         assert!(resolved.is_file());
@@ -262,6 +263,7 @@ mod tests {
             terminal: None,
             aur_helper: None,
             aur_search: None,
+            ..Default::default()
         };
         assert!(resolve(&cfg).is_err());
     }

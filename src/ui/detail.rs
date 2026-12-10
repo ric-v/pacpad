@@ -16,7 +16,7 @@ use crate::time::unix_to_ymd as format_date;
 pub fn render(frame: &mut Frame, area: Rect, entry: Option<&PackageEntry>) {
     let block = Block::default()
         .borders(Borders::LEFT)
-        .border_style(Style::default().fg(theme::BORDER));
+        .border_style(Style::default().fg(theme::border()));
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
@@ -24,7 +24,7 @@ pub fn render(frame: &mut Frame, area: Rect, entry: Option<&PackageEntry>) {
         frame.render_widget(
             Paragraph::new(Line::styled(
                 "  (nothing selected)",
-                Style::default().fg(theme::FG_FAINT),
+                Style::default().fg(theme::fg_faint()),
             )),
             inner,
         );
@@ -35,13 +35,15 @@ pub fn render(frame: &mut Frame, area: Rect, entry: Option<&PackageEntry>) {
 
     let mut header = vec![Span::styled(
         format!(" {}", entry.name),
-        Style::default().fg(theme::FG).add_modifier(Modifier::BOLD),
+        Style::default()
+            .fg(theme::fg())
+            .add_modifier(Modifier::BOLD),
     )];
     if let Some(v) = entry.version() {
         header.push(Span::raw(" "));
         header.push(Span::styled(
             v.to_string(),
-            Style::default().fg(theme::FG_DIM),
+            Style::default().fg(theme::fg_dim()),
         ));
     }
     lines.push(Line::from(header));
@@ -53,9 +55,9 @@ pub fn render(frame: &mut Frame, area: Rect, entry: Option<&PackageEntry>) {
     };
     if !repo_tag.is_empty() {
         let color = if entry.is_foreign() {
-            theme::AMBER
+            theme::amber()
         } else {
-            theme::FG_FAINT
+            theme::fg_faint()
         };
         lines.push(Line::styled(repo_tag, Style::default().fg(color)));
     }
@@ -65,7 +67,7 @@ pub fn render(frame: &mut Frame, area: Rect, entry: Option<&PackageEntry>) {
     if !desc.is_empty() {
         lines.push(Line::styled(
             format!(" {desc}"),
-            Style::default().fg(theme::FG_DIM),
+            Style::default().fg(theme::fg_dim()),
         ));
         lines.push(Line::default());
     }
@@ -83,8 +85,8 @@ pub fn render(frame: &mut Frame, area: Rect, entry: Option<&PackageEntry>) {
             meta_row(&mut lines, "INSTALLED", &format_date(date));
         }
         let (reason_text, reason_color) = match local.reason {
-            InstallReason::Explicit => ("Explicit", theme::GREEN),
-            InstallReason::Dependency => ("Dependency", theme::FG_DIM),
+            InstallReason::Explicit => ("Explicit", theme::green()),
+            InstallReason::Dependency => ("Dependency", theme::fg_dim()),
         };
         meta_row_colored(&mut lines, "REASON", reason_text, reason_color);
     }
@@ -94,7 +96,7 @@ pub fn render(frame: &mut Frame, area: Rect, entry: Option<&PackageEntry>) {
         .and_then(|l| l.url.as_deref())
         .or_else(|| entry.sync.as_ref().and_then(|s| s.url.as_deref()))
     {
-        meta_row_colored(&mut lines, "UPSTREAM", url, theme::ACCENT);
+        meta_row_colored(&mut lines, "UPSTREAM", url, theme::accent());
     }
 
     let depends: &[String] = entry
@@ -107,11 +109,11 @@ pub fn render(frame: &mut Frame, area: Rect, entry: Option<&PackageEntry>) {
         lines.push(Line::default());
         lines.push(Line::styled(
             " DEPENDENCIES",
-            Style::default().fg(theme::FG_FAINT),
+            Style::default().fg(theme::fg_faint()),
         ));
         lines.push(Line::styled(
             format!(" {}", depends.join(" · ")),
-            Style::default().fg(theme::FG_DIM),
+            Style::default().fg(theme::fg_dim()),
         ));
     }
 
@@ -123,7 +125,7 @@ pub fn render(frame: &mut Frame, area: Rect, entry: Option<&PackageEntry>) {
 pub fn render_aur(frame: &mut Frame, area: Rect, pkg: &crate::aur::rpc::AurPackage) {
     let block = Block::default()
         .borders(Borders::LEFT)
-        .border_style(Style::default().fg(theme::BORDER));
+        .border_style(Style::default().fg(theme::border()));
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
@@ -131,18 +133,20 @@ pub fn render_aur(frame: &mut Frame, area: Rect, pkg: &crate::aur::rpc::AurPacka
         Line::from(vec![
             Span::styled(
                 format!(" {}", pkg.name),
-                Style::default().fg(theme::FG).add_modifier(Modifier::BOLD),
+                Style::default()
+                    .fg(theme::fg())
+                    .add_modifier(Modifier::BOLD),
             ),
             Span::raw(" "),
-            Span::styled(pkg.version.clone(), Style::default().fg(theme::FG_DIM)),
+            Span::styled(pkg.version.clone(), Style::default().fg(theme::fg_dim())),
         ]),
-        Line::styled(" [aur]", Style::default().fg(theme::AMBER)),
+        Line::styled(" [aur]", Style::default().fg(theme::amber())),
         Line::default(),
     ];
     if let Some(desc) = pkg.description.as_deref().filter(|d| !d.is_empty()) {
         lines.push(Line::styled(
             format!(" {desc}"),
-            Style::default().fg(theme::FG_DIM),
+            Style::default().fg(theme::fg_dim()),
         ));
         lines.push(Line::default());
     }
@@ -150,23 +154,23 @@ pub fn render_aur(frame: &mut Frame, area: Rect, pkg: &crate::aur::rpc::AurPacka
     meta_row(&mut lines, "POPULARITY", &format!("{:.2}", pkg.popularity));
     match pkg.maintainer.as_deref() {
         Some(m) => meta_row(&mut lines, "MAINTAINER", m),
-        None => meta_row_colored(&mut lines, "MAINTAINER", "orphaned", theme::AMBER),
+        None => meta_row_colored(&mut lines, "MAINTAINER", "orphaned", theme::amber()),
     }
     if let Some(when) = pkg.out_of_date {
         meta_row_colored(
             &mut lines,
             "OUT OF DATE",
             &format!("since {}", format_date(when)),
-            theme::RED,
+            theme::red(),
         );
     }
     if let Some(url) = pkg.url.as_deref() {
-        meta_row_colored(&mut lines, "UPSTREAM", url, theme::ACCENT);
+        meta_row_colored(&mut lines, "UPSTREAM", url, theme::accent());
     }
     lines.push(Line::default());
     lines.push(Line::styled(
         " Built from source by your AUR helper. Review the PKGBUILD.",
-        Style::default().fg(theme::FG_FAINT),
+        Style::default().fg(theme::fg_faint()),
     ));
 
     frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
@@ -182,7 +186,7 @@ pub fn render_managed_entry(
 ) {
     let block = Block::default()
         .borders(Borders::LEFT)
-        .border_style(Style::default().fg(theme::BORDER));
+        .border_style(Style::default().fg(theme::border()));
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
@@ -190,7 +194,7 @@ pub fn render_managed_entry(
         frame.render_widget(
             Paragraph::new(Line::styled(
                 "  (nothing selected)",
-                Style::default().fg(theme::FG_FAINT),
+                Style::default().fg(theme::fg_faint()),
             )),
             inner,
         );
@@ -208,21 +212,23 @@ pub fn render_managed_entry(
     lines.push(Line::from(vec![
         Span::styled(
             format!(" {}", entry.name),
-            Style::default().fg(theme::FG).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(theme::fg())
+                .add_modifier(Modifier::BOLD),
         ),
         Span::raw(" "),
-        Span::styled(kind_badge, Style::default().fg(theme::FG_FAINT)),
+        Span::styled(kind_badge, Style::default().fg(theme::fg_faint())),
     ]));
 
     if let Some(url) = &entry.url {
         lines.push(Line::styled(
             format!(" {url}"),
-            Style::default().fg(theme::FG_FAINT),
+            Style::default().fg(theme::fg_faint()),
         ));
     } else if let Some(command) = &entry.command {
         lines.push(Line::styled(
             format!(" {command}"),
-            Style::default().fg(theme::FG_FAINT),
+            Style::default().fg(theme::fg_faint()),
         ));
     }
 
@@ -239,18 +245,18 @@ pub fn render_managed_entry(
     lines.push(Line::default());
     lines.push(Line::styled(
         " LAUNCH COMMAND",
-        Style::default().fg(theme::FG_FAINT),
+        Style::default().fg(theme::fg_faint()),
     ));
     lines.push(Line::styled(
         format!(" {}", entry.exec),
-        Style::default().fg(theme::FG_DIM),
+        Style::default().fg(theme::fg_dim()),
     ));
 
     frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
 }
 
 fn meta_row(lines: &mut Vec<Line<'static>>, label: &str, value: &str) {
-    meta_row_colored(lines, label, value, theme::FG);
+    meta_row_colored(lines, label, value, theme::fg());
 }
 
 fn meta_row_colored(
@@ -267,7 +273,7 @@ fn meta_row_colored(
     lines.push(Line::from(vec![
         Span::styled(
             format!(" {label:<14}"),
-            Style::default().fg(theme::FG_FAINT),
+            Style::default().fg(theme::fg_faint()),
         ),
         Span::styled(value.to_string(), Style::default().fg(color)),
     ]));

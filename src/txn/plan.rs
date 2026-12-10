@@ -157,6 +157,15 @@ pub fn plan(action: &Action, aur_helper: Option<&str>) -> PlannedCommand {
     }
 }
 
+/// A full system update delegated to a distribution's own updater --
+/// `omarchy-update` on Omarchy (see [`crate::omarchy`]). Never wrapped
+/// in `sudo`: like an AUR helper, it elevates itself for the steps
+/// that need it, and running the whole thing as root would also run
+/// its AUR builds and per-user migrations as root.
+pub fn plan_distro_update(program: &str) -> PlannedCommand {
+    PlannedCommand::new(program, Vec::new())
+}
+
 fn args_with(flag: &str, packages: &[String]) -> Vec<String> {
     let mut args = vec![flag.to_string()];
     args.extend(packages.iter().cloned());
@@ -274,6 +283,14 @@ mod tests {
         let with_helper = plan(&Action::UpdateSystem, Some("yay"));
         assert_eq!(with_helper.program, "yay");
         assert_eq!(with_helper.args, vec!["-Syu"]);
+    }
+
+    #[test]
+    fn distro_update_runs_the_updater_bare_without_sudo() {
+        let cmd = plan_distro_update("omarchy-update");
+        assert_eq!(cmd.program, "omarchy-update");
+        assert!(cmd.args.is_empty());
+        assert_eq!(cmd.display, "omarchy-update");
     }
 
     #[test]
