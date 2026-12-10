@@ -1146,7 +1146,7 @@ pub(crate) mod tests {
         assert!(s.host_label.starts_with("omarchy 4.0.0 · "));
         apply(&mut s, Action::RequestUpdateSystem);
         let modal = s.modal.as_ref().unwrap();
-        assert_eq!(modal.command.display, "omarchy-update");
+        assert_eq!(modal.command.display, "omarchy-update -y");
         assert!(!modal.is_guarded());
     }
 

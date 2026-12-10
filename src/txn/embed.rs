@@ -29,7 +29,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 
 use super::plan::PlannedCommand;
-use super::progress::{LineSplitter, ProgressSnapshot, ProgressTracker};
+use super::progress::{self, LineSplitter, ProgressSnapshot, ProgressTracker};
 use super::prompt::{self, Prompt};
 
 /// How long the child may sit silent, cursor parked after some text,
@@ -40,7 +40,16 @@ pub const STALL_AFTER: Duration = Duration::from_millis(1500);
 
 /// How long a finished, successful run stays on its last overlay frame
 /// before pacpad returns to the lists on its own.
-pub const SUCCESS_LINGER: Duration = Duration::from_millis(1200);
+pub const SUCCESS_LINGER: Duration = Duration::from_millis(2200);
+
+/// Like `STALL_AFTER`, for a child that has hidden the cursor (a picker
+/// drawn by `gum` or `fzf`). Longer, since a hidden cursor alone says
+/// less about whether it's waiting.
+pub const STALL_HIDDEN: Duration = Duration::from_millis(4000);
+
+/// How long after the person's last keypress in the terminal view the
+/// overlay may come back on its own.
+pub const RETURN_AFTER: Duration = Duration::from_millis(1500);
 
 /// Lines of history kept for the terminal view's scrollback.
 const SCROLLBACK: usize = 5000;
@@ -84,6 +93,8 @@ pub struct RunningView {
     /// Lines scrolled back in the terminal view; 0 = live.
     pub scroll: usize,
     pub log_path: Option<String>,
+    /// How long ago the run finished, for the finish animation.
+    pub finished_for: Option<Duration>,
 }
 
 #[derive(Clone)]
@@ -181,7 +192,14 @@ pub struct PtySession {
     /// the terminal: no automatic switch back to the terminal until
     /// something new is printed, so the two never fight.
     dismissed_at: Option<u64>,
+    /// Output byte count when the overlay stepped aside on its own, so
+    /// it can come back once there's new output.
+    auto_terminal_at: Option<u64>,
+    /// The person pressed `l`: leave them on the terminal.
+    user_chose_terminal: bool,
+    last_key_at: Option<Instant>,
     failure_shown: bool,
+    success_shown: bool,
     // Never read again after spawn -- kept only so the thread isn't
     // detached (and thus doesn't outlive `PtySession` in spirit, even
     // though it exits on its own once the child closes its end of the
@@ -306,7 +324,11 @@ impl PtySession {
             choice_index: 0,
             scroll: 0,
             dismissed_at: None,
+            auto_terminal_at: None,
+            user_chose_terminal: false,
+            last_key_at: None,
             failure_shown: false,
+            success_shown: false,
             _reader_thread: reader_thread,
         })
     }
@@ -346,13 +368,21 @@ impl PtySession {
     pub fn update(&mut self, now: Instant) {
         self.poll_exit();
 
-        let (lines, cursor, last_output, bytes) = {
-            let sh = lock(&self.shared);
+        let (lines, cursor, alt_screen, last_output, bytes) = {
+            let mut guard = lock(&self.shared);
+            let sh = &mut *guard;
             let screen = sh.parser.screen();
             let (_, cols) = screen.size();
             let lines: Vec<String> = screen.rows(0, cols).collect();
             let cursor = (!screen.hide_cursor()).then(|| screen.cursor_position());
-            (lines, cursor, sh.last_output, sh.bytes)
+            let alt = screen.alternate_screen();
+            // pacman redraws its download bars in place, several lines
+            // at once, so its `Total (n/m)` line is read off the screen
+            // as it stands rather than from the byte stream.
+            if let Some(total) = lines.iter().rev().find_map(|l| progress::parse_total(l)) {
+                sh.progress.observe_total(&total);
+            }
+            (lines, cursor, alt, sh.last_output, sh.bytes)
         };
 
         let detected = if self.finished.is_none() {
@@ -371,29 +401,67 @@ impl PtySession {
             self.prompt = detected;
         }
 
-        if self.finished == Some(false) && !self.failure_shown {
-            self.failure_shown = true;
-            self.mode = ViewMode::Terminal;
+        match self.finished {
+            Some(false) if !self.failure_shown => {
+                self.failure_shown = true;
+                self.mode = ViewMode::Terminal;
+            }
+            // A success always ends on the overlay's finish, wherever
+            // the run was being watched from.
+            Some(true) if self.overlay_available && !self.success_shown => {
+                self.success_shown = true;
+                self.mode = ViewMode::Overlay;
+                self.scroll = 0;
+            }
+            _ => {}
+        }
+        if self.finished.is_some() {
+            return;
         }
 
-        if self.mode == ViewMode::Overlay && self.finished.is_none() {
-            let suppressed = self.dismissed_at == Some(bytes);
-            let silent = now.saturating_duration_since(last_output) >= STALL_AFTER;
-            let parked = matches!(cursor, Some((_, c)) if c > 0);
-            let needs_terminal = match &self.prompt {
-                Some(p) => !p.is_native(),
-                None => silent && parked,
-            };
-            if needs_terminal && !suppressed {
-                self.mode = ViewMode::Terminal;
+        let silent_for = now.saturating_duration_since(last_output);
+        match self.mode {
+            ViewMode::Overlay => {
+                let suppressed = self.dismissed_at == Some(bytes);
+                let parked = matches!(cursor, Some((_, c)) if c > 0);
+                let needs_terminal = alt_screen
+                    || match &self.prompt {
+                        Some(p) => !p.is_native(),
+                        None => {
+                            (silent_for >= STALL_AFTER && parked)
+                                || (silent_for >= STALL_HIDDEN && cursor.is_none())
+                        }
+                    };
+                if needs_terminal && !suppressed {
+                    self.mode = ViewMode::Terminal;
+                    self.auto_terminal_at = Some(bytes);
+                }
+            }
+            ViewMode::Terminal => {
+                // Handed over for a prompt: once it's answered and the
+                // child is printing again, go back to the animation.
+                // Never while a full-screen program (an editor, a pager)
+                // is up, or while the person is still typing.
+                let typing = self
+                    .last_key_at
+                    .is_some_and(|t| now.saturating_duration_since(t) < RETURN_AFTER);
+                let flowing = silent_for < Duration::from_millis(300);
+                let moved_on = self.auto_terminal_at.is_some_and(|b| bytes > b);
+                if moved_on && flowing && !typing && !alt_screen && self.prompt.is_none() {
+                    self.mode = ViewMode::Overlay;
+                    self.auto_terminal_at = None;
+                    self.scroll = 0;
+                }
             }
         }
     }
 
-    /// A successful run on the overlay closes itself after a beat.
+    /// A successful run closes itself after its finish has played,
+    /// unless the person chose to watch the terminal.
     pub fn should_auto_close(&self, now: Instant) -> bool {
         self.finished == Some(true)
             && self.mode == ViewMode::Overlay
+            && !self.user_chose_terminal
             && self
                 .finished_at
                 .is_some_and(|t| now.saturating_duration_since(t) >= SUCCESS_LINGER)
@@ -426,6 +494,8 @@ impl PtySession {
                     self.mode = ViewMode::Overlay;
                     self.scroll = 0;
                     self.dismissed_at = Some(lock(&self.shared).bytes);
+                    self.user_chose_terminal = false;
+                    self.auto_terminal_at = None;
                     return KeyOutcome::Handled;
                 }
                 _ => {}
@@ -435,6 +505,8 @@ impl PtySession {
             && !matches!(self.prompt, Some(Prompt::Password { .. }))
         {
             self.mode = ViewMode::Terminal;
+            self.user_chose_terminal = true;
+            self.auto_terminal_at = None;
             return KeyOutcome::Handled;
         }
 
@@ -444,6 +516,7 @@ impl PtySession {
 
         if self.mode == ViewMode::Terminal {
             self.scroll = 0;
+            self.last_key_at = Some(Instant::now());
             self.write_input(&encode_key(key));
             return KeyOutcome::Handled;
         }
@@ -455,7 +528,7 @@ impl PtySession {
         }
         match self.prompt.clone() {
             Some(Prompt::Password { .. }) => match key.code {
-                KeyCode::Esc => self.mode = ViewMode::Terminal,
+                KeyCode::Esc => self.show_terminal_by_choice(),
                 KeyCode::Enter => {
                     self.password_len = 0;
                     self.write_input(b"\r");
@@ -470,11 +543,17 @@ impl PtySession {
                 }
                 _ => {}
             },
-            Some(Prompt::Confirm { .. }) => match key.code {
-                KeyCode::Char('y') | KeyCode::Char('Y') => self.write_input(b"y\r"),
-                KeyCode::Char('n') | KeyCode::Char('N') => self.write_input(b"n\r"),
+            // A gum picker acts on the bare key; a pacman question
+            // reads a line.
+            Some(Prompt::Confirm { keys_only, .. }) => match key.code {
+                KeyCode::Char('y') | KeyCode::Char('Y') => {
+                    self.write_input(if keys_only { b"y" } else { b"y\r" })
+                }
+                KeyCode::Char('n') | KeyCode::Char('N') => {
+                    self.write_input(if keys_only { b"n" } else { b"n\r" })
+                }
                 KeyCode::Enter => self.write_input(b"\r"),
-                KeyCode::Esc => self.mode = ViewMode::Terminal,
+                KeyCode::Esc => self.show_terminal_by_choice(),
                 _ => {}
             },
             Some(Prompt::Choice { options, .. }) => match key.code {
@@ -497,12 +576,18 @@ impl PtySession {
                         self.write_input(format!("{n}\r").as_bytes());
                     }
                 }
-                KeyCode::Esc => self.mode = ViewMode::Terminal,
+                KeyCode::Esc => self.show_terminal_by_choice(),
                 _ => {}
             },
             Some(Prompt::Other { .. }) | None => {}
         }
         KeyOutcome::Handled
+    }
+
+    fn show_terminal_by_choice(&mut self) {
+        self.mode = ViewMode::Terminal;
+        self.user_chose_terminal = true;
+        self.auto_terminal_at = None;
     }
 
     /// Forwards raw bytes to the child's stdin -- see `encode_key` for
@@ -578,6 +663,7 @@ impl PtySession {
             choice_index: self.choice_index,
             scroll: self.scroll,
             log_path: self.log_path.as_deref().map(display_path),
+            finished_for: self.finished_at.map(|t| t.elapsed()),
         }
     }
 }
@@ -962,5 +1048,118 @@ mod tests {
         settle(&mut session, |s| s.finished == Some(true));
         assert!(!session.should_auto_close(Instant::now()));
         assert!(session.should_auto_close(Instant::now() + SUCCESS_LINGER * 2));
+    }
+
+    #[test]
+    fn a_gum_style_yes_no_is_answered_with_a_bare_key() {
+        let mut session = PtySession::spawn(
+            &trivial(
+                "/bin/sh",
+                &[
+                    "-c",
+                    "stty -icanon -echo; printf '\\033[?25lReboot now?\\n\\n  Yes    No  '; \
+                     c=$(dd bs=1 count=1 2>/dev/null); printf '\\033[?25h\\ngot=%s\\n' \"$c\"",
+                ],
+            ),
+            24,
+            80,
+            overlay(),
+        )
+        .expect("spawn");
+        settle(&mut session, |s| {
+            matches!(
+                s.prompt,
+                Some(Prompt::Confirm {
+                    keys_only: true,
+                    ..
+                })
+            )
+        });
+        session.handle_key(&key(KeyCode::Char('n')));
+        wait_for(|| screen_text(&mut session).contains("got=n").then_some(()));
+        wait_for(|| session.poll_exit());
+    }
+
+    #[test]
+    fn the_overlay_returns_once_a_handed_over_prompt_is_answered() {
+        let mut session = PtySession::spawn(
+            &trivial(
+                "/bin/sh",
+                &[
+                    "-c",
+                    "printf ':: Replace a with b? [Y/n] '; read a; i=0; \
+                     while [ $i -lt 60 ]; do echo line $i; i=$((i+1)); sleep 0.05; done",
+                ],
+            ),
+            24,
+            80,
+            overlay(),
+        )
+        .expect("spawn");
+        settle(&mut session, |s| s.mode() == ViewMode::Terminal);
+        session.write_input(b"y\r");
+        settle(&mut session, |s| s.mode() == ViewMode::Overlay);
+        session.write_input(&[0x03]);
+        wait_for(|| session.poll_exit());
+    }
+
+    #[test]
+    fn a_full_screen_program_gets_the_terminal_and_keeps_it() {
+        let mut session = PtySession::spawn(
+            &trivial(
+                "/bin/sh",
+                &["-c", "printf '\\033[?1049h'; i=0; while [ $i -lt 20 ]; do echo x; i=$((i+1)); sleep 0.05; done; sleep 1"],
+            ),
+            24,
+            80,
+            overlay(),
+        )
+        .expect("spawn");
+        settle(&mut session, |s| s.mode() == ViewMode::Terminal);
+        for _ in 0..10 {
+            std::thread::sleep(Duration::from_millis(50));
+            session.update(Instant::now());
+            assert_eq!(session.mode(), ViewMode::Terminal);
+        }
+        session.write_input(&[0x03]);
+        wait_for(|| session.poll_exit());
+    }
+
+    #[test]
+    fn pacmans_total_line_is_read_off_the_screen() {
+        let mut session = PtySession::spawn(
+            &trivial(
+                "/bin/sh",
+                &[
+                    "-c",
+                    "echo ':: Retrieving packages...'; \
+                     printf 'Total (3/8)  10.0 MiB  1.0 MiB/s 00:10 [--c o o] 40%%\\n'; sleep 1",
+                ],
+            ),
+            24,
+            80,
+            overlay(),
+        )
+        .expect("spawn");
+        settle(&mut session, |s| {
+            lock(&s.shared)
+                .progress
+                .snapshot()
+                .stats
+                .is_some_and(|st| st.contains("3/8 files"))
+        });
+        wait_for(|| session.poll_exit());
+    }
+
+    #[test]
+    fn a_success_watched_on_the_terminal_ends_on_the_overlay_but_stays_open() {
+        let mut session =
+            PtySession::spawn(&trivial("/bin/sh", &["-c", "sleep 0.3"]), 24, 80, overlay())
+                .expect("spawn");
+        session.handle_key(&key(KeyCode::Char('l')));
+        assert_eq!(session.mode(), ViewMode::Terminal);
+        settle(&mut session, |s| s.finished == Some(true));
+        assert_eq!(session.mode(), ViewMode::Overlay);
+        assert!(!session.should_auto_close(Instant::now() + SUCCESS_LINGER * 2));
     }
 }

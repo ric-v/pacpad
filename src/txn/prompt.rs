@@ -28,6 +28,9 @@ pub enum Prompt {
         question: String,
         default_yes: bool,
         summary: Vec<String>,
+        /// A gum-style picker that acts on a bare `y`/`n` keypress,
+        /// rather than a line of input ending in Enter.
+        keys_only: bool,
     },
     /// pacman's provider choice, "Enter a number (default=1):".
     Choice {
@@ -50,6 +53,9 @@ impl Prompt {
 /// col), or `None` when the child hid the cursor (nothing that waits
 /// for typed input does that).
 pub fn detect(lines: &[String], cursor: Option<(u16, u16)>) -> Option<Prompt> {
+    if cursor.is_none() {
+        return gum_confirm(lines);
+    }
     let (row, col) = cursor?;
     let row = row as usize;
     let line = lines.get(row)?;
@@ -85,6 +91,7 @@ pub fn detect(lines: &[String], cursor: Option<(u16, u16)>) -> Option<Prompt> {
                 question: text.trim_start_matches(":: ").to_string(),
                 default_yes,
                 summary: summary_above(lines, row),
+                keys_only: false,
             });
         }
         return Some(Prompt::Other {
@@ -134,6 +141,30 @@ pub fn detect(lines: &[String], cursor: Option<(u16, u16)>) -> Option<Prompt> {
         });
     }
     None
+}
+
+/// `gum confirm` (what Omarchy's scripts ask with): it hides the cursor
+/// and draws the question above a row of two buttons, `Yes` and `No`.
+/// It answers on a bare `y` or `n`.
+fn gum_confirm(lines: &[String]) -> Option<Prompt> {
+    let last = lines.iter().rposition(|l| !l.trim().is_empty())?;
+    let words: Vec<&str> = lines[last].split_whitespace().collect();
+    if words != ["Yes", "No"] {
+        return None;
+    }
+    let question = lines[last.saturating_sub(3)..last]
+        .iter()
+        .rev()
+        .map(|l| l.trim())
+        .find(|l| !l.is_empty())
+        .unwrap_or("Continue?")
+        .to_string();
+    Some(Prompt::Confirm {
+        question,
+        default_yes: true,
+        summary: Vec::new(),
+        keys_only: true,
+    })
 }
 
 /// The transaction summary pacman prints before asking: from the
@@ -213,7 +244,9 @@ mod tests {
                 question,
                 default_yes,
                 summary,
+                keys_only,
             }) => {
+                assert!(!keys_only);
                 assert_eq!(question, "Proceed with installation? [Y/n]");
                 assert!(default_yes);
                 assert_eq!(summary.len(), 3);
@@ -256,6 +289,37 @@ mod tests {
     }
 
     #[test]
+    fn a_gum_confirm_is_a_keys_only_confirm() {
+        let lines: Vec<String> = [
+            "Update system packages",
+            "Linux kernel has been updated. Reboot?",
+            "",
+            "  Yes      No  ",
+            "",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        match detect(&lines, None) {
+            Some(Prompt::Confirm {
+                question,
+                keys_only,
+                ..
+            }) => {
+                assert_eq!(question, "Linux kernel has been updated. Reboot?");
+                assert!(keys_only);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn hidden_cursor_output_without_buttons_is_not_a_prompt() {
+        let lines = vec!["(1/2) installing fd".to_string(), "Yes".to_string()];
+        assert_eq!(detect(&lines, None), None);
+    }
+
+    #[test]
     fn yay_menus_hand_over_the_terminal() {
         let (l, c) = screen("==> Packages to cleanBuild?\n==> [N]one [A]ll [Ab]ort\n==> ");
         assert!(matches!(detect(&l, c), Some(Prompt::Other { .. })));
@@ -271,7 +335,6 @@ mod tests {
     fn the_cursor_must_sit_after_the_text() {
         let lines = vec![":: Proceed with installation? [Y/n] ".to_string()];
         assert_eq!(detect(&lines, Some((0, 3))), None);
-        assert_eq!(detect(&lines, None), None);
     }
 
     #[test]
