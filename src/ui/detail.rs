@@ -72,11 +72,19 @@ pub fn render(frame: &mut Frame, area: Rect, entry: Option<&PackageEntry>) {
         lines.push(Line::default());
     }
 
-    meta_row(
-        &mut lines,
-        "SIZE",
-        &format_size(installed_or_download_size(entry)),
-    );
+    let size = installed_or_download_size(entry);
+    meta_row(&mut lines, "SIZE", &format_size(size));
+    lines.push(Line::from(vec![
+        Span::raw(format!(" {:<14}", "")),
+        Span::styled(
+            super::glyphs::power_pellet().repeat(size_pellets(size)),
+            Style::default().fg(theme::amber()),
+        ),
+        Span::styled(
+            super::glyphs::pellet().repeat(SIZE_BAR - size_pellets(size)),
+            Style::default().fg(theme::fg_faint()),
+        ),
+    ]));
     if let Some(local) = &entry.local {
         if !local.license.is_empty() {
             meta_row(&mut lines, "LICENSE", &local.license.join(", "));
@@ -288,6 +296,22 @@ fn installed_or_download_size(entry: &PackageEntry) -> u64 {
         .unwrap_or(0)
 }
 
+/// Cells in the detail pane's size bar.
+const SIZE_BAR: usize = 10;
+
+/// Filled cells of the size bar, on a log scale from 10 KiB (none) to
+/// 1 GiB (full): package sizes span five orders of magnitude, and a
+/// linear bar would show every package but the giants as empty.
+fn size_pellets(bytes: u64) -> usize {
+    if bytes == 0 {
+        return 0;
+    }
+    let lo = (10.0f64 * 1024.0).log10();
+    let hi = (1024.0f64 * 1024.0 * 1024.0).log10();
+    let t = (((bytes as f64).log10() - lo) / (hi - lo)).clamp(0.0, 1.0);
+    ((t * SIZE_BAR as f64).round() as usize).clamp(1, SIZE_BAR)
+}
+
 pub(crate) fn format_size(bytes: u64) -> String {
     const UNITS: [&str; 4] = ["B", "KB", "MB", "GB"];
     let mut size = bytes as f64;
@@ -306,6 +330,15 @@ pub(crate) fn format_size(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn size_bar_is_logarithmic_and_bounded() {
+        assert_eq!(size_pellets(0), 0);
+        assert_eq!(size_pellets(512), 1, "anything installed shows a pellet");
+        assert_eq!(size_pellets(4 * 1024 * 1024 * 1024), SIZE_BAR);
+        assert!(size_pellets(5_000_000) > size_pellets(50_000));
+        assert!(size_pellets(500_000_000) > size_pellets(5_000_000));
+    }
 
     #[test]
     fn format_size_scales_units() {

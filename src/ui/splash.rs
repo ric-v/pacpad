@@ -37,6 +37,10 @@ pub struct SplashFrame {
     pub before: String,
     pub mouth_open: bool,
     pub after: String,
+    /// The ghost waiting in the last column: `Some(frightened)` until
+    /// the chomper reaches him. He turns frightened (indigo) once the
+    /// chomper is close, the way the splash says goodbye.
+    pub ghost: Option<bool>,
 }
 
 /// `tick` is ticks elapsed since the splash started (`state.tick`
@@ -52,10 +56,14 @@ pub fn frame_at(tick: u64) -> SplashFrame {
     let before: String = (0..pos).map(passed_char).collect();
     let after: String = (pos + 1..total).map(upcoming_char).collect();
 
+    let last = total.saturating_sub(1);
+    let ghost = (pos < last).then_some(pos + 5 >= last);
+
     SplashFrame {
         before,
         mouth_open: tick.is_multiple_of(2),
         after,
+        ghost,
     }
 }
 
@@ -74,7 +82,7 @@ fn passed_char(x: usize) -> char {
 /// reveal early).
 fn upcoming_char(x: usize) -> char {
     if x < DOTS {
-        '·'
+        super::glyphs::pellet_char()
     } else {
         ' '
     }
@@ -82,9 +90,15 @@ fn upcoming_char(x: usize) -> char {
 
 pub fn render(frame: &mut Frame, area: Rect, tick: u64) {
     let f = frame_at(tick);
-    let glyph = if f.mouth_open { "ᗧ" } else { "ᗤ" };
+    let glyph = super::glyphs::chomper(f.mouth_open);
 
-    let line = Line::from(vec![
+    // The ghost stands in the strip's last cell, which `after` holds
+    // as a blank until the chomper arrives.
+    let mut after = f.after;
+    if f.ghost.is_some() {
+        after.pop();
+    }
+    let mut spans = vec![
         Span::styled(f.before, Style::default().fg(theme::yellow())),
         Span::styled(
             glyph,
@@ -92,8 +106,20 @@ pub fn render(frame: &mut Frame, area: Rect, tick: u64) {
                 .fg(theme::yellow())
                 .add_modifier(Modifier::BOLD),
         ),
-        Span::styled(f.after, Style::default().fg(theme::fg_faint())),
-    ]);
+        Span::styled(after, Style::default().fg(theme::fg_faint())),
+    ];
+    if let Some(frightened) = f.ghost {
+        let color = if frightened {
+            theme::accent()
+        } else {
+            theme::red()
+        };
+        spans.push(Span::styled(
+            super::glyphs::ghost(),
+            Style::default().fg(color).add_modifier(Modifier::BOLD),
+        ));
+    }
+    let line = Line::from(spans);
 
     let hint = Line::styled(
         "press any key to skip",
@@ -144,6 +170,14 @@ mod tests {
         let f = frame_at(9_999);
         let full = format!("{}{}", f.before, f.after);
         assert!(full.contains(WORD));
+    }
+
+    #[test]
+    fn the_ghost_waits_at_the_end_turns_frightened_then_is_eaten() {
+        assert_eq!(frame_at(0).ghost, Some(false));
+        let last = (total_cols() - 1) as u64;
+        assert_eq!(frame_at(last - 2).ghost, Some(true));
+        assert_eq!(frame_at(last).ghost, None);
     }
 
     #[test]

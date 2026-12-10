@@ -10,6 +10,7 @@
 mod apps;
 mod detail;
 mod form;
+pub mod glyphs;
 mod help;
 mod installed;
 mod modal;
@@ -119,7 +120,12 @@ pub fn render(frame: &mut Frame, state: &AppState) {
     }
 
     match result_banner(state) {
-        Some((text, phase)) => render_result_banner(frame, rows[5], &text, phase),
+        Some((text, phase)) => {
+            let elapsed = state
+                .tick
+                .saturating_sub(state.last_result_tick.unwrap_or(state.tick));
+            render_result_banner(frame, rows[5], &text, phase, elapsed)
+        }
         None => render_divider(frame, rows[5], tee_col_from_start.map(|c| (c, '┴'))),
     }
     render_footer(frame, rows[6], state);
@@ -180,14 +186,36 @@ fn result_banner(state: &AppState) -> Option<(String, BannerPhase)> {
     Some((text.clone(), phase))
 }
 
-fn render_result_banner(frame: &mut Frame, area: Rect, text: &str, phase: BannerPhase) {
-    let is_error = text.to_ascii_lowercase().contains("error");
+/// Whether a result line reports a failure (red, a ghost) rather than
+/// a success (green, the chomper).
+fn is_error_result(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    lower.contains("error") || lower.starts_with("failed") || lower.contains("non-zero")
+}
+
+/// How many characters of a success message are showing `elapsed`
+/// ticks after it was set: the chomper eats along the line three
+/// characters a tick, revealing the words behind him. `None` once the
+/// whole message is out.
+fn banner_reveal(text: &str, elapsed: u64) -> Option<usize> {
+    let len = text.chars().count();
+    let shown = (elapsed as usize).saturating_mul(3);
+    (glyphs::motion() && shown < len).then_some(shown)
+}
+
+fn render_result_banner(
+    frame: &mut Frame,
+    area: Rect,
+    text: &str,
+    phase: BannerPhase,
+    elapsed: u64,
+) {
+    let is_error = is_error_result(text);
     let color = if is_error {
         theme::red()
     } else {
         theme::green()
     };
-    let glyph = if is_error { "ᗤ" } else { "ᗧ" };
 
     let mut style = Style::default().fg(color);
     if matches!(phase, BannerPhase::Bright) {
@@ -196,11 +224,72 @@ fn render_result_banner(frame: &mut Frame, area: Rect, text: &str, phase: Banner
         style = Style::default().fg(theme::fg_dim());
     }
 
-    let line = Line::from(vec![
-        Span::styled(format!(" {glyph} "), style),
-        Span::styled(text.to_string(), style),
-    ]);
+    let line = if is_error {
+        // The ghost blinks twice, then stays.
+        let visible = !glyphs::motion() || elapsed >= 4 || elapsed.is_multiple_of(2);
+        let ghost = if visible { glyphs::ghost() } else { " " };
+        Line::from(vec![
+            Span::styled(format!(" {ghost} "), style),
+            Span::styled(text.to_string(), style),
+        ])
+    } else {
+        match banner_reveal(text, elapsed) {
+            Some(shown) => {
+                let eaten: String = text.chars().take(shown).collect();
+                let rest = text.chars().count() - shown;
+                Line::from(vec![
+                    Span::raw("   "),
+                    Span::styled(eaten, style),
+                    Span::styled(
+                        glyphs::chomper(glyphs::mouth_open(elapsed, 1)),
+                        Style::default().fg(theme::yellow()),
+                    ),
+                    Span::styled(
+                        glyphs::pellet().repeat(rest.saturating_sub(1).min(40)),
+                        Style::default().fg(theme::fg_faint()),
+                    ),
+                ])
+            }
+            None => Line::from(vec![
+                Span::styled(format!(" {} ", glyphs::chomper(true)), style),
+                Span::styled(text.to_string(), style),
+            ]),
+        }
+    };
     frame.render_widget(Paragraph::new(line), area);
+}
+
+/// The selected-row marker every list shares: the chomper, chomping
+/// slowly so the eye finds the row without it flickering.
+pub(super) fn row_marker(tick: u64) -> Line<'static> {
+    Line::from(vec![
+        Span::styled(
+            glyphs::chomper(glyphs::mouth_open(tick, 5)),
+            Style::default()
+                .fg(theme::yellow())
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::raw(" "),
+    ])
+}
+
+/// A multi-select box as a pellet: small and faint when unchecked, a
+/// gold power pellet once checked.
+pub(super) fn check_cell(checked: bool) -> ratatui::widgets::Cell<'static> {
+    ratatui::widgets::Cell::from(check_span(checked))
+}
+
+pub(super) fn check_span(checked: bool) -> Span<'static> {
+    if checked {
+        Span::styled(
+            glyphs::power_pellet(),
+            Style::default()
+                .fg(theme::yellow())
+                .add_modifier(Modifier::BOLD),
+        )
+    } else {
+        Span::styled(glyphs::pellet(), Style::default().fg(theme::fg_faint()))
+    }
 }
 
 /// Detail-pane width for the Installed/Search list+detail split: a
@@ -213,10 +302,15 @@ fn body_detail_width(body_width: u16) -> u16 {
 
 fn render_tabs(frame: &mut Frame, area: Rect, state: &AppState) {
     let mut spans = Vec::new();
+    let since_switch = state.tab_changed_tick.map(|t| state.tick.saturating_sub(t));
     for (i, tab) in Tab::ALL.into_iter().enumerate() {
         if i > 0 {
-            spans.push(Span::styled(" │ ", Style::default().fg(theme::border())));
+            spans.push(Span::styled("│", Style::default().fg(theme::border())));
         }
+        spans.push(Span::styled(
+            tab_slot(tab == state.tab, since_switch),
+            Style::default().fg(theme::yellow()),
+        ));
         if tab == state.tab {
             spans.push(Span::styled(
                 format!(" {} ", tab.label()),
@@ -246,6 +340,19 @@ fn render_tabs(frame: &mut Frame, area: Rect, state: &AppState) {
         .alignment(ratatui::layout::Alignment::Right),
         cols[1],
     );
+}
+
+/// The two cells before each tab name: the chomper on the active tab,
+/// arriving with a pellet trail for a couple of frames after a switch.
+fn tab_slot(active: bool, since_switch: Option<u64>) -> String {
+    if !active {
+        return "  ".to_string();
+    }
+    match since_switch {
+        Some(0) if glyphs::motion() => format!("{}{}", glyphs::pellet(), glyphs::chomper(false)),
+        Some(1) if glyphs::motion() => format!(" {}", glyphs::chomper(true)),
+        _ => format!("{} ", glyphs::chomper(true)),
+    }
 }
 
 /// A full-width row of `─`, optionally with a `┬`/`┴` tee character
@@ -318,12 +425,19 @@ fn render_footer(frame: &mut Frame, area: Rect, state: &AppState) {
     };
 
     let mut spans = Vec::new();
-    for (key, bg, label) in hints {
+    // Keycaps: every key sits on the same quiet cap, and only the
+    // action keys that change something carry their color, as text.
+    for (key, color, label) in hints {
+        let key_color = if *color == theme::fg_faint() {
+            theme::fg()
+        } else {
+            *color
+        };
         spans.push(Span::styled(
             format!(" {key} "),
             Style::default()
-                .bg(*bg)
-                .fg(theme::bg())
+                .bg(theme::border())
+                .fg(key_color)
                 .add_modifier(Modifier::BOLD),
         ));
         spans.push(Span::styled(
@@ -400,6 +514,28 @@ mod tests {
     }
 
     #[test]
+    fn the_tab_slot_keeps_a_fixed_width_while_the_chomper_arrives() {
+        for since in [None, Some(0), Some(1), Some(7)] {
+            assert_eq!(tab_slot(true, since).chars().count(), 2);
+        }
+        assert_eq!(tab_slot(false, Some(0)), "  ");
+    }
+
+    #[test]
+    fn failed_transactions_read_as_errors() {
+        assert!(is_error_result("failed: Installing fd -- log at /x"));
+        assert!(is_error_result("error creating webapp: oops"));
+        assert!(!is_error_result("done: Installing fd"));
+    }
+
+    #[test]
+    fn the_chomper_reveals_a_success_message_then_steps_aside() {
+        assert_eq!(banner_reveal("done: Installing fd", 0), Some(0));
+        assert_eq!(banner_reveal("done: Installing fd", 2), Some(6));
+        assert_eq!(banner_reveal("done", 2), None);
+    }
+
+    #[test]
     fn error_results_are_flagged_for_red_styling_via_the_word_error() {
         // `render_result_banner` branches on this same substring check
         // to pick red vs green -- covered here structurally since the
@@ -444,7 +580,10 @@ mod tests {
         assert!(ripgrep.contains("15.2.0-1"), "{ripgrep}");
         assert!(ripgrep.contains("[extra]"), "{ripgrep}");
         let zoxide = text.lines().find(|l| l.contains("zoxide ")).unwrap();
-        assert!(zoxide.contains("[x]"), "{zoxide}");
+        assert!(
+            zoxide.contains("●"),
+            "checked rows show a power pellet: {zoxide}"
+        );
         assert!(zoxide.contains("1:0.9.0-1"), "{zoxide}");
         assert!(text
             .lines()
@@ -508,7 +647,14 @@ mod tests {
         let row = |name: &str| {
             lines
                 .iter()
-                .position(|l| l.starts_with(&format!("│{name} ")))
+                .position(|l| {
+                    // First word after the row marker and pellet.
+                    l.split('│').nth(1).is_some_and(|cell| {
+                        cell.split_whitespace()
+                            .find(|w| !["ᗧ", "ᗤ", "·", "●"].contains(w))
+                            == Some(name)
+                    })
+                })
                 .unwrap_or_else(|| panic!("no row for {name}:\n{text}"))
         };
         assert!(row("yay-bin") < row("yay"), "repo/local hits first");

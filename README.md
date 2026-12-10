@@ -42,6 +42,18 @@ all from one ratatui TUI.
   prompt, pacman's provider/conflict prompts, and yay's PKGBUILD review all
   still work exactly as they would in a real terminal — you just never leave
   pacpad to see them.
+- **Pacman overlay** — while a transaction runs, pacpad shows a chomper eating
+  its way along a progress row (one power pellet per package) with the phase
+  pacman is in, instead of the raw output. The sudo password, pacman's
+  "Proceed with installation?" and its provider choice get small pacpad cards;
+  any other question, or output that stops while the cursor waits after some
+  text, switches to the real terminal on its own. Press `l` to see the
+  terminal at any time, `F2` to go back, and `Shift+PgUp`/`PgDn` to scroll it.
+  A failed run opens on the terminal, and every run is logged under
+  `~/.cache/pacpad/logs/` (the newest 20 are kept). To recognise pacman's
+  messages, transactions run with `LC_MESSAGES=C` while the overlay is on; turn
+  that off with `overlay_english = false`, or the overlay itself with
+  `--no-overlay` or `overlay = false`.
 - **Omarchy-aware** — on [Omarchy](https://omarchy.org) (3.x checkout or the
   packaged 4.x), pacpad picks up the current Omarchy theme from its
   `colors.toml` and switches with it, runs `omarchy-update` for a full system
@@ -51,6 +63,12 @@ all from one ratatui TUI.
   `omarchy-keyring` or `hyprland`. Opt out of either of the first two with
   `omarchy_theme = false` or `omarchy_update = false` in
   `~/.config/pacpad/config.toml`.
+- **Look and motion** — orphans show as ghosts, the selected row carries the
+  chomper and multi-select boxes are pellets. `theme = "arcade"` (neon on
+  black) or `theme = "mono"` picks a built-in palette (`NO_COLOR` always means
+  mono); `animations = false` or `--no-anim` freezes every animation and skips
+  the splash; `ascii_glyphs = true` swaps `ᗧ ᗣ ●` for `C & o` on fonts that
+  lack them. Animations run on wall-clock time, so typing never speeds them up.
 - Direct pacman database parsing (no `libalpm` FFI), so pacpad keeps working
   across pacman upgrades that bump its soname.
 

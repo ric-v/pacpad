@@ -166,6 +166,57 @@ pub fn plan_distro_update(program: &str) -> PlannedCommand {
     PlannedCommand::new(program, Vec::new())
 }
 
+/// Whether a planned command is a package transaction the animated
+/// overlay should cover. Listing a package's files and opening a URL
+/// are not: their output is the point, so they open on the terminal.
+pub fn wants_overlay(cmd: &PlannedCommand) -> bool {
+    if cmd.program == "xdg-open" {
+        return false;
+    }
+    !cmd.args.iter().any(|a| a == "-Ql")
+}
+
+/// What the overlay calls a run: "Installing 2 packages",
+/// "Updating the system". Read back from the argv `plan` built, so it
+/// can never disagree with what actually runs.
+pub fn overlay_label(cmd: &PlannedCommand) -> String {
+    let args: Vec<&str> = cmd
+        .args
+        .iter()
+        .map(String::as_str)
+        .filter(|a| *a != "pacman")
+        .collect();
+    let flag = args
+        .iter()
+        .find(|a| a.starts_with('-'))
+        .copied()
+        .unwrap_or("");
+    let targets = args.iter().filter(|a| !a.starts_with('-')).count();
+    let n = |verb: &str| match targets {
+        1 => format!(
+            "{verb} {}",
+            args.iter().find(|a| !a.starts_with('-')).unwrap_or(&"")
+        ),
+        k => format!("{verb} {k} packages"),
+    };
+    if cmd.args.is_empty() || flag.starts_with("-Syu") || flag == "-Su" {
+        return "Updating the system".to_string();
+    }
+    if flag.starts_with("-R") {
+        return n("Removing");
+    }
+    if flag == "-D" {
+        return n("Marking");
+    }
+    if args.contains(&"--needed") {
+        return n("Upgrading");
+    }
+    if flag.starts_with("-S") {
+        return n("Installing");
+    }
+    cmd.display.clone()
+}
+
 fn args_with(flag: &str, packages: &[String]) -> Vec<String> {
     let mut args = vec![flag.to_string()];
     args.extend(packages.iter().cloned());
@@ -283,6 +334,89 @@ mod tests {
         let with_helper = plan(&Action::UpdateSystem, Some("yay"));
         assert_eq!(with_helper.program, "yay");
         assert_eq!(with_helper.args, vec!["-Syu"]);
+    }
+
+    #[test]
+    fn overlay_labels_read_back_from_the_argv() {
+        let label = |a: &Action, h: Option<&str>| overlay_label(&plan(a, h));
+        assert_eq!(
+            label(
+                &Action::Install {
+                    packages: pkgs(&["fd", "ripgrep"])
+                },
+                None
+            ),
+            "Installing 2 packages"
+        );
+        assert_eq!(
+            label(
+                &Action::Install {
+                    packages: pkgs(&["fd"])
+                },
+                Some("yay")
+            ),
+            "Installing fd"
+        );
+        assert_eq!(
+            label(
+                &Action::Remove {
+                    packages: pkgs(&["cowsay"]),
+                    recursive: true
+                },
+                None
+            ),
+            "Removing cowsay"
+        );
+        assert_eq!(label(&Action::UpdateSystem, None), "Updating the system");
+        assert_eq!(
+            label(&Action::UpdateSystem, Some("yay")),
+            "Updating the system"
+        );
+        assert_eq!(
+            overlay_label(&plan_distro_update("omarchy-update")),
+            "Updating the system"
+        );
+        assert_eq!(
+            label(
+                &Action::Upgrade {
+                    packages: pkgs(&["a", "b", "c"])
+                },
+                None
+            ),
+            "Upgrading 3 packages"
+        );
+        assert_eq!(
+            label(
+                &Action::MarkExplicit {
+                    packages: pkgs(&["fd"])
+                },
+                None
+            ),
+            "Marking fd"
+        );
+    }
+
+    #[test]
+    fn listing_files_and_opening_urls_skip_the_overlay() {
+        assert!(!wants_overlay(&plan(
+            &Action::ListFiles {
+                package: "fd".into()
+            },
+            None
+        )));
+        assert!(!wants_overlay(&plan(
+            &Action::OpenUrl {
+                url: "https://x".into()
+            },
+            None
+        )));
+        assert!(wants_overlay(&plan(
+            &Action::Install {
+                packages: pkgs(&["fd"])
+            },
+            None
+        )));
+        assert!(wants_overlay(&plan(&Action::UpdateSystem, Some("yay"))));
     }
 
     #[test]

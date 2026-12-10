@@ -98,8 +98,12 @@ fn render_table(frame: &mut Frame, area: Rect, state: &AppState) {
     );
     // A trailing status line, never selectable: selection is clamped
     // to `search_len()`, which doesn't count it.
+    let loading;
     let status = match state.search.aur_status {
-        AurStatus::Loading => Some("searching the AUR…"),
+        AurStatus::Loading => {
+            loading = format!("{} searching the AUR", super::glyphs::loader(state.tick, 5));
+            Some(loading.as_str())
+        }
         AurStatus::Unavailable => Some("AUR unavailable"),
         AurStatus::Ready if state.search.aur_hits.is_empty() => Some("no AUR-only matches"),
         _ => None,
@@ -123,6 +127,7 @@ fn render_table(frame: &mut Frame, area: Rect, state: &AppState) {
     let table = Table::new(rows, widths)
         .header(header)
         .column_spacing(1)
+        .highlight_symbol(super::row_marker(state.tick))
         .row_highlight_style(
             Style::default()
                 .bg(theme::accent())
@@ -141,7 +146,8 @@ fn render_table(frame: &mut Frame, area: Rect, state: &AppState) {
 
 fn aur_row(pkg: &AurPackage, checked: bool) -> Row<'static> {
     let mut name = vec![
-        Span::raw(if checked { "[x] " } else { "" }),
+        super::check_span(checked),
+        Span::raw(" "),
         Span::raw(pkg.name.clone()),
     ];
     if pkg.out_of_date.is_some() {
@@ -180,15 +186,16 @@ fn result_row(entry: &PackageEntry, matched_description: bool, checked: bool) ->
         ("not installed", theme::fg_faint())
     };
 
-    let check = Span::raw(if checked { "[x] " } else { "" });
+    let check = super::check_span(checked);
     let name_line = if matched_description {
         Line::from(vec![
             check,
+            Span::raw(" "),
             Span::raw(entry.name.clone()),
             Span::styled("  (desc match)", Style::default().fg(theme::fg_faint())),
         ])
     } else {
-        Line::from(vec![check, Span::raw(entry.name.clone())])
+        Line::from(vec![check, Span::raw(" "), Span::raw(entry.name.clone())])
     };
 
     Row::new(vec![
