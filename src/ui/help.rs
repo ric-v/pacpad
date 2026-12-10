@@ -22,6 +22,7 @@ const SECTIONS: &[Section] = &[
         bindings: &[
             ("1-4 / Tab", "switch tabs"),
             ("F1", "toggle this help"),
+            ("U", "update pacpad (when a release is out)"),
             ("q / Ctrl+C", "quit"),
         ],
     },

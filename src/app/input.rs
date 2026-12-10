@@ -92,6 +92,7 @@ fn map_apps_key(key: KeyEvent) -> Option<Action> {
         KeyCode::Char('e') => Some(Action::RequestEditApp),
         KeyCode::Char('d') => Some(Action::RequestRemoveApp),
         KeyCode::Enter => Some(Action::LaunchApp),
+        KeyCode::Char('U') => Some(Action::RequestSelfUpdate),
         _ => None,
     }
 }
@@ -142,6 +143,7 @@ fn map_installed_key(key: KeyEvent) -> Option<Action> {
         KeyCode::Char('f') => Some(Action::RequestListFiles),
         KeyCode::Char('o') => Some(Action::RequestOpenUrl),
         KeyCode::Char('O') => Some(Action::RequestRemoveOrphans),
+        KeyCode::Char('U') => Some(Action::RequestSelfUpdate),
         _ => None,
     }
 }
@@ -213,6 +215,7 @@ fn map_updates_key(key: KeyEvent) -> Option<Action> {
         KeyCode::Char(' ') => Some(Action::ToggleSelectCurrent),
         KeyCode::Char('u') => Some(Action::RequestUpdateSystem),
         KeyCode::Enter => Some(Action::RequestUpgradeSelected),
+        KeyCode::Char('U') => Some(Action::RequestSelfUpdate),
         KeyCode::Char('o') => Some(Action::RequestOpenUrl),
         _ => None,
     }
@@ -573,5 +576,23 @@ mod tests {
     fn unguarded_modal_backspace_does_nothing() {
         let s = state_with_remove_modal(false);
         assert_eq!(map_key(&s, key(KeyCode::Backspace)), None);
+    }
+
+    #[test]
+    fn shift_u_offers_the_pacpad_update_outside_the_search_box() {
+        let mut s = state();
+        for tab in [Tab::Installed, Tab::Updates, Tab::Apps] {
+            s.tab = tab;
+            assert_eq!(
+                map_key(&s, key(KeyCode::Char('U'))),
+                Some(Action::RequestSelfUpdate),
+                "{tab:?}"
+            );
+        }
+        s.tab = Tab::Search;
+        assert_eq!(
+            map_key(&s, key(KeyCode::Char('U'))),
+            Some(Action::SearchInsertChar('U'))
+        );
     }
 }

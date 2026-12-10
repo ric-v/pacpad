@@ -294,6 +294,18 @@ pub struct AppState {
     /// `tick` when the active tab last changed, for the tab bar's
     /// short chomper slide. Set by the main loop after any action.
     pub tab_changed_tick: Option<u64>,
+    /// A newer pacpad release this copy can update itself to, found by
+    /// the startup check (see `crate::selfupdate`). `U` offers it.
+    pub update_offer: Option<UpdateOffer>,
+}
+
+/// A pacpad release newer than this build, and how to install it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpdateOffer {
+    /// The release tag, `v1.2.3`.
+    pub tag: String,
+    /// Set when this copy is a `--local` binary under this prefix.
+    pub local_prefix: Option<String>,
 }
 
 /// How long the startup splash runs before yielding to the real UI on
@@ -368,6 +380,7 @@ impl AppState {
             help_open: false,
             running: None,
             tab_changed_tick: None,
+            update_offer: None,
         };
         state.recompute_installed();
         state.recompute_search();

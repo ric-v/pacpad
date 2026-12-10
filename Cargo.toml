@@ -8,7 +8,7 @@ license = "Apache-2.0"
 repository = "https://github.com/ric-v/pacpad"
 keywords = ["pacman", "arch", "tui", "package-manager", "aur"]
 categories = ["command-line-utilities"]
-include = ["src/**/*", "README.md", "LICENSE", "Cargo.toml"]
+include = ["src/**/*", "scripts/install.sh", "README.md", "LICENSE", "Cargo.toml"]
 
 [dependencies]
 anyhow = "1"

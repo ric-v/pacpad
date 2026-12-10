@@ -326,20 +326,68 @@ fn render_tabs(frame: &mut Frame, area: Rect, state: &AppState) {
             ));
         }
     }
+    let tabs_width = Line::from(spans.clone()).width();
+    let host = Span::styled(
+        state.host_label.clone(),
+        Style::default().fg(theme::fg_faint()),
+    );
+    // The tabs come first: on a narrow terminal the update notice
+    // drops the host label, then shortens, rather than push a tab off.
+    let fits = |line: &Line| tabs_width + line.width() + 2 <= area.width as usize;
+    let right = match &state.update_offer {
+        Some(offer) => {
+            let mut full = update_notice(&offer.tag, true);
+            full.push(host);
+            let full = Line::from(full);
+            if fits(&full) {
+                full
+            } else {
+                let notice = Line::from(update_notice(&offer.tag, true));
+                if fits(&notice) {
+                    notice
+                } else {
+                    Line::from(update_notice(&offer.tag, false))
+                }
+            }
+        }
+        None => Line::from(host),
+    };
     let cols = Layout::horizontal([
         Constraint::Min(0),
-        Constraint::Length(state.host_label.len() as u16 + 2),
+        Constraint::Length(right.width() as u16 + 2),
     ])
     .split(area);
     frame.render_widget(Paragraph::new(Line::from(spans)), cols[0]);
     frame.render_widget(
-        Paragraph::new(Line::styled(
-            state.host_label.clone(),
-            Style::default().fg(theme::fg_faint()),
-        ))
-        .alignment(ratatui::layout::Alignment::Right),
+        Paragraph::new(right).alignment(ratatui::layout::Alignment::Right),
         cols[1],
     );
+}
+
+/// The top bar's quiet note that a newer pacpad is out: the release
+/// and the key that installs it. `long` adds the words around them.
+fn update_notice(tag: &str, long: bool) -> Vec<Span<'static>> {
+    let key = Span::styled(
+        " U ",
+        Style::default()
+            .bg(theme::border())
+            .fg(theme::amber())
+            .add_modifier(Modifier::BOLD),
+    );
+    if !long {
+        return vec![
+            Span::styled(format!("{tag} "), Style::default().fg(theme::amber())),
+            key,
+        ];
+    }
+    vec![
+        Span::styled(
+            format!("pacpad {tag} "),
+            Style::default().fg(theme::amber()),
+        ),
+        key,
+        Span::styled(" update  ", Style::default().fg(theme::fg_dim())),
+    ]
 }
 
 /// The two cells before each tab name: the chomper on the active tab,
@@ -556,6 +604,49 @@ mod tests {
             out.push('\n');
         }
         out
+    }
+
+    #[test]
+    fn a_newer_release_shows_in_the_top_bar_with_its_key() {
+        use ratatui::backend::TestBackend;
+        use ratatui::Terminal;
+
+        let mut s = state();
+        let mut terminal = Terminal::new(TestBackend::new(120, 24)).unwrap();
+        terminal.draw(|f| render(f, &s)).unwrap();
+        assert!(!buffer_text(&terminal).contains("v9.9.9"));
+
+        s.update_offer = Some(crate::app::state::UpdateOffer {
+            tag: "v9.9.9".to_string(),
+            local_prefix: None,
+        });
+        terminal.draw(|f| render(f, &s)).unwrap();
+        let text = buffer_text(&terminal);
+        let top = text.lines().nth(1).unwrap();
+        assert!(top.contains("pacpad v9.9.9  U  update"), "{top}");
+        assert!(top.contains("4 Updates"), "{top}");
+
+        // With room to spare the host label stays too.
+        let mut wide = Terminal::new(TestBackend::new(180, 24)).unwrap();
+        wide.draw(|f| render(f, &s)).unwrap();
+        let top = buffer_text(&wide).lines().nth(1).unwrap().to_string();
+        assert!(top.contains("pacpad v9.9.9  U  update"), "{top}");
+        assert!(top.contains(&s.host_label), "{top}");
+
+        // Too narrow for both: the notice replaces the host label and
+        // every tab still shows.
+        let mut narrow = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        narrow.draw(|f| render(f, &s)).unwrap();
+        let top = buffer_text(&narrow).lines().nth(1).unwrap().to_string();
+        assert!(top.contains("4 Updates"), "{top}");
+        assert!(top.contains("v9.9.9  U "), "{top}");
+
+        crate::app::actions::apply(&mut s, crate::app::actions::Action::RequestSelfUpdate);
+        terminal.draw(|f| render(f, &s)).unwrap();
+        let text = buffer_text(&terminal);
+        assert!(text.contains("Update pacpad"));
+        assert!(text.contains("install.sh --version v9.9.9"));
+        assert!(text.contains("restart pacpad afterwards"));
     }
 
     #[test]

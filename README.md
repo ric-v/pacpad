@@ -136,7 +136,7 @@ pacpad --dry-run <...>                                # print every write, execu
 ```
 
 > [!TIP]
-> Global flags: `--dry-run` · `--no-aur` · `--no-anim` · `--no-overlay` · `--pacman-conf <path>`
+> Global flags: `--dry-run` · `--no-aur` · `--no-anim` · `--no-overlay` · `--no-update-check` · `--pacman-conf <path>`
 
 ---
 
@@ -154,6 +154,7 @@ ascii_glyphs = false     # true swaps ᗧ ᗣ ● for C & o
 overlay = true           # false or --no-overlay
 overlay_english = true   # runs with LC_MESSAGES=C for prompt matching
 aur_search = true        # false or --no-aur
+update_check = true      # false or --no-update-check
 
 # Tool overrides (auto-detected if omitted)
 aur_helper = "yay"       # yay, paru
@@ -194,6 +195,10 @@ It downloads the `x86_64` binary, checks it against the release's `sha256`, and 
 | `--uninstall` | Remove whichever pacpad package or local binary is installed |
 
 Pass options after `bash -s --`, for example `curl -fsSL .../install.sh | bash -s -- --git`.
+
+### Updating pacpad
+
+When pacpad was installed by `install.sh` (the `pacpad-bin` package, or `--local`), it checks GitHub for a newer release on launch, at most once a day, on a background thread. If one is out, the top bar shows `pacpad vX.Y.Z  U  update`. Press `U` to confirm and pacpad runs its bundled `install.sh --version vX.Y.Z` in the overlay: it downloads the binary, checks the sha256, and installs it with `makepkg`/`pacman -U`. Restart pacpad afterwards. The `pacpad` and `pacpad-git` packages, `cargo` builds and checkouts never check; update those the way you built them. Turn the check off with `update_check = false` or `--no-update-check`.
 
 ### Build from a checkout
 

@@ -85,6 +85,13 @@ pub enum Action {
     OpenUrl {
         url: String,
     },
+    /// Installs pacpad release `tag` over this copy with the bundled
+    /// install.sh (see [`crate::selfupdate`]). `local_prefix` is set
+    /// for a `--local` binary rather than the `pacpad-bin` package.
+    SelfUpdate {
+        tag: String,
+        local_prefix: Option<String>,
+    },
 }
 
 impl Action {
@@ -100,7 +107,10 @@ impl Action {
             | Action::MarkExplicit { packages }
             | Action::MarkDependency { packages }
             | Action::Upgrade { packages } => packages,
-            Action::UpdateSystem | Action::ListFiles { .. } | Action::OpenUrl { .. } => &[],
+            Action::UpdateSystem
+            | Action::ListFiles { .. }
+            | Action::OpenUrl { .. }
+            | Action::SelfUpdate { .. } => &[],
         }
     }
 
@@ -154,6 +164,9 @@ pub fn plan(action: &Action, aur_helper: Option<&str>) -> PlannedCommand {
             PlannedCommand::new("pacman", vec!["-Ql".to_string(), package.clone()])
         }
         Action::OpenUrl { url } => PlannedCommand::new("xdg-open", vec![url.clone()]),
+        Action::SelfUpdate { tag, local_prefix } => {
+            crate::selfupdate::plan_command(tag, local_prefix.as_deref())
+        }
     }
 }
 
@@ -184,6 +197,9 @@ pub fn wants_overlay(cmd: &PlannedCommand) -> bool {
 /// "Updating the system". Read back from the argv `plan` built, so it
 /// can never disagree with what actually runs.
 pub fn overlay_label(cmd: &PlannedCommand) -> String {
+    if crate::selfupdate::is_self_update(cmd) {
+        return crate::selfupdate::LABEL.to_string();
+    }
     let args: Vec<&str> = cmd
         .args
         .iter()
