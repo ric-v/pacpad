@@ -55,7 +55,7 @@ const SECTIONS: &[Section] = &[
         bindings: &[
             ("↑↓ / jk", "move"),
             ("space", "select"),
-            ("enter", "update selected (pacman -S --needed)"),
+            ("enter", "update selected (partial upgrade, risky)"),
             ("u", "update system"),
         ],
     },

@@ -13,9 +13,15 @@ all from one ratatui TUI.
 - **Updates tab** — installed repo packages with a newer version in the sync
   databases, compared with a port of pacman's own `vercmp` (epochs, pkgrel,
   pre-release suffixes), so a locally newer build never shows as an update.
-  Multi-select and press `Enter` to update just those (`pacman -S --needed`),
-  or `u` for a full system update. Like `pacman -Qu`, it's only as fresh as your
-  last database sync.
+  Press `u` for a full system update (`pacman -Syu`). You can also
+  multi-select and press `Enter` to update just those (`pacman -S --needed`),
+  but that is a **partial upgrade**, which Arch does not support: one package
+  can pull in a newer library that the packages you skipped were not rebuilt
+  against, and they can stop starting. The confirm dialog warns before it runs.
+  See [Partial upgrades are unsupported](https://wiki.archlinux.org/title/System_maintenance#Partial_upgrades_are_unsupported).
+  Like `pacman -Qu`, the tab is only as fresh as your last database sync, so when
+  it lists something, your databases are usually already ahead of your system
+  and `u` is the way to catch up.
 - **Package actions** — install, remove, reinstall, mark explicit/dependency,
   system update, remove all orphans (`O` on the Installed tab), list files,
   open upstream URL — every one shows the literal
