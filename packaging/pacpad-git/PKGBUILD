@@ -1,0 +1,59 @@
+# Maintainer: Richie Varghese
+#
+# Builds pacpad from the latest commit on main. pkgver is generated
+# from the last tag and the commit count, so no bumps are needed here.
+
+pkgname=pacpad-git
+_pkgname=pacpad
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='A terminal app manager for Arch: browse, search and manage packages, web apps and TUI launchers (git main)'
+arch=('x86_64' 'aarch64')
+url='https://github.com/ric-v/pacpad'
+license=('Apache-2.0')
+depends=('gcc-libs' 'glibc' 'pacman')
+makedepends=('cargo' 'git')
+optdepends=('yay: install and update AUR packages'
+            'paru: install and update AUR packages')
+provides=("$_pkgname")
+conflicts=("$_pkgname")
+source=("$_pkgname::git+$url.git")
+sha256sums=('SKIP')
+
+pkgver() {
+  cd "$_pkgname"
+  if git describe --long --tags --abbrev=7 >/dev/null 2>&1; then
+    git describe --long --tags --abbrev=7 | sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g'
+  else
+    local ver
+    ver=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
+    printf '%s.r%s.g%s' "$ver" "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
+  fi
+}
+
+prepare() {
+  cd "$_pkgname"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$_pkgname"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo build --frozen --release
+}
+
+check() {
+  cd "$_pkgname"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo test --frozen --release
+}
+
+package() {
+  cd "$_pkgname"
+  install -Dm755 target/release/pacpad "$pkgdir/usr/bin/pacpad"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+}

@@ -33,16 +33,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - run: cargo test --locked --release
-      - run: cargo build --locked --release --target "$TARGET"
 
-      - name: Package
+      # Same script users run locally, so the tarball name and layout match.
+      - name: Build and package
         run: |
-          name="pacpad-${GITHUB_REF_NAME}-${TARGET}"
-          mkdir "$name"
-          cp "target/$TARGET/release/pacpad" LICENSE README.md "$name/"
-          tar czf "$name.tar.gz" "$name"
-          sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
-          echo "ASSET=$name.tar.gz" >> "$GITHUB_ENV"
+          scripts/build.sh
+          echo "ASSET=dist/pacpad-${GITHUB_REF_NAME}-${TARGET}.tar.gz" >> "$GITHUB_ENV"
 
       - name: Create the release
         env:
