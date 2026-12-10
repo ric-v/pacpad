@@ -43,6 +43,9 @@ pub enum Action {
     RequestMarkExplicit,
     RequestMarkDependency,
     RequestUpdateSystem,
+    /// Opens the confirm modal for updating pacpad itself, when the
+    /// startup check found a newer release (`state.update_offer`).
+    RequestSelfUpdate,
     /// Installed tab: remove every orphan in one `pacman -Rns`, via
     /// the confirm modal (and the protected-package guard).
     RequestRemoveOrphans,
@@ -147,6 +150,19 @@ pub fn apply(state: &mut AppState, action: Action) {
             packages: targets,
         }),
         Action::RequestUpdateSystem => open_modal(state, |_| txn::Action::UpdateSystem),
+        Action::RequestSelfUpdate => match state.update_offer.clone() {
+            Some(offer) => open_modal_for(
+                state,
+                txn::Action::SelfUpdate {
+                    tag: offer.tag,
+                    local_prefix: offer.local_prefix,
+                },
+            ),
+            None => state.set_last_result(format!(
+                "pacpad {} is the latest version",
+                crate::selfupdate::CURRENT
+            )),
+        },
         Action::RequestRemoveOrphans => request_remove_orphans(state),
         Action::RequestUpgradeSelected => {
             open_modal(state, |targets| txn::Action::Upgrade { packages: targets })
@@ -391,7 +407,12 @@ fn request_remove_orphans(state: &mut AppState) {
 }
 
 fn open_modal_for(state: &mut AppState, action: txn::Action) {
-    if action.packages().is_empty() && !matches!(action, txn::Action::UpdateSystem) {
+    if action.packages().is_empty()
+        && !matches!(
+            action,
+            txn::Action::UpdateSystem | txn::Action::SelfUpdate { .. }
+        )
+    {
         return;
     }
 
@@ -1130,6 +1151,45 @@ pub(crate) mod tests {
         assert_eq!(
             s.execute.as_ref().unwrap().display,
             "sudo pacman -S --needed less zoxide"
+        );
+    }
+
+    #[test]
+    fn self_update_needs_an_offer_and_runs_the_bundled_script() {
+        let mut s = state();
+        apply(&mut s, Action::RequestSelfUpdate);
+        assert!(s.modal.is_none());
+        assert!(s.last_result.as_deref().unwrap().contains("latest version"));
+
+        s.update_offer = Some(crate::app::state::UpdateOffer {
+            tag: "v9.9.9".to_string(),
+            local_prefix: None,
+        });
+        apply(&mut s, Action::RequestSelfUpdate);
+        let modal = s.modal.as_ref().expect("modal opens");
+        assert!(!modal.is_guarded());
+        assert_eq!(
+            modal.command.display,
+            "install.sh --version v9.9.9 (bundled with pacpad)"
+        );
+        apply(&mut s, Action::ModalConfirm);
+        let cmd = s.execute.as_ref().unwrap();
+        assert!(crate::selfupdate::is_self_update(cmd));
+        assert_eq!(crate::txn::overlay_label(cmd), "Updating pacpad");
+        assert!(crate::txn::wants_overlay(cmd));
+    }
+
+    #[test]
+    fn self_update_of_a_local_binary_keeps_it_local() {
+        let mut s = state();
+        s.update_offer = Some(crate::app::state::UpdateOffer {
+            tag: "v9.9.9".to_string(),
+            local_prefix: Some("/home/me/.local".to_string()),
+        });
+        apply(&mut s, Action::RequestSelfUpdate);
+        assert_eq!(
+            s.modal.as_ref().unwrap().command.display,
+            "install.sh --version v9.9.9 --local --prefix /home/me/.local (bundled with pacpad)"
         );
     }
 

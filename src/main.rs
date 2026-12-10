@@ -5,6 +5,7 @@ mod cli;
 mod config;
 mod launcher;
 mod omarchy;
+mod selfupdate;
 mod term;
 mod time;
 mod txn;

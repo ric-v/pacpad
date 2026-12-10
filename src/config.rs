@@ -51,6 +51,10 @@ pub struct Config {
     /// the overlay is on. By default pacpad runs transactions with
     /// `LC_MESSAGES=C` so it can recognise pacman's prompts.
     pub overlay_english: Option<bool>,
+    /// `false` stops pacpad checking GitHub for a newer pacpad release
+    /// (at most once a day, on launch). On by default; only installs
+    /// made by install.sh ever check.
+    pub update_check: Option<bool>,
 }
 
 impl Config {
@@ -126,7 +130,7 @@ mod tests {
         let path = dir.join("config.toml");
         std::fs::write(
             &path,
-            "theme = \"arcade\"\nanimations = false\nascii_glyphs = true\noverlay = false\noverlay_english = false\n",
+            "theme = \"arcade\"\nanimations = false\nascii_glyphs = true\noverlay = false\noverlay_english = false\nupdate_check = false\n",
         )
         .unwrap();
         let cfg = Config::load_from(&path);
@@ -135,6 +139,7 @@ mod tests {
         assert_eq!(cfg.ascii_glyphs, Some(true));
         assert_eq!(cfg.overlay, Some(false));
         assert_eq!(cfg.overlay_english, Some(false));
+        assert_eq!(cfg.update_check, Some(false));
         std::fs::remove_dir_all(&dir).ok();
     }
 

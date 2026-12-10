@@ -56,6 +56,11 @@ pub struct Cli {
     /// animated overlay (also `overlay = false` in config.toml).
     #[arg(long, global = true)]
     pub no_overlay: bool,
+
+    /// Don't check GitHub for a newer pacpad release on launch (also
+    /// `update_check = false` in config.toml).
+    #[arg(long, global = true)]
+    pub no_update_check: bool,
 }
 
 #[derive(Subcommand)]
@@ -168,6 +173,7 @@ pub fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                 no_aur: cli.no_aur,
                 no_anim: cli.no_anim,
                 no_overlay: cli.no_overlay,
+                no_update_check: cli.no_update_check,
             },
         )?,
     }
@@ -284,6 +290,7 @@ struct TuiFlags {
     no_aur: bool,
     no_anim: bool,
     no_overlay: bool,
+    no_update_check: bool,
 }
 
 /// Picks the palette: `NO_COLOR` first (it is the person's explicit
@@ -346,6 +353,7 @@ fn run_tui(pacman_conf: &Path, flags: TuiFlags) -> anyhow::Result<()> {
         no_aur,
         no_anim,
         no_overlay,
+        no_update_check,
     } = flags;
     let cfg = PacmanConfig::load(pacman_conf)?;
     let cache_path = cache_dir().join("index.bin");
@@ -400,6 +408,38 @@ fn run_tui(pacman_conf: &Path, flags: TuiFlags) -> anyhow::Result<()> {
         state.search.aur_status = app::state::AurStatus::Idle;
     }
 
+    // pacpad's own update check, also on its own thread. Only copies
+    // install.sh made can update themselves, so only those ask.
+    let install = std::env::current_exe()
+        .map(|exe| {
+            crate::selfupdate::detect_install(
+                &exe,
+                |name| {
+                    state
+                        .entries
+                        .iter()
+                        .any(|e| e.name == name && e.is_installed())
+                },
+                &crate::xdg::home_dir(),
+            )
+        })
+        .unwrap_or(crate::selfupdate::Install::Other);
+    let local_prefix = match &install {
+        crate::selfupdate::Install::Local { prefix } => Some(prefix.display().to_string()),
+        _ => None,
+    };
+    let mut update_check = (!no_update_check
+        && launcher_config.update_check != Some(false)
+        && install.can_self_update())
+    .then(|| {
+        crate::selfupdate::spawn_check(
+            crate::selfupdate::default_agent(),
+            std::env::var("PACPAD_UPDATE_API")
+                .unwrap_or_else(|_| crate::selfupdate::DEFAULT_API_BASE.to_string()),
+            cache_dir().join("latest-release"),
+        )
+    });
+
     let mut guard = TerminalGuard::enter()?;
 
     // The embedded pty for whatever package transaction is currently
@@ -424,6 +464,20 @@ fn run_tui(pacman_conf: &Path, flags: TuiFlags) -> anyhow::Result<()> {
             state.running = Some(session.snapshot());
             if session.should_auto_close(now) {
                 finish_pty(&mut pty, &mut state, &cfg, &cache_path)?;
+            }
+        }
+
+        if let Some(rx) = &update_check {
+            match rx.try_recv() {
+                Ok(newer) => {
+                    state.update_offer = newer.map(|tag| app::state::UpdateOffer {
+                        tag,
+                        local_prefix: local_prefix.clone(),
+                    });
+                    update_check = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => update_check = None,
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }
         }
 
@@ -533,11 +587,17 @@ fn finish_pty(
     let success = view.and_then(|v| v.finished);
     let label = view.map(|v| v.label.clone()).unwrap_or_default();
     let log = view.and_then(|v| v.log_path.clone());
+    let installed_tag = (success == Some(true) && label == crate::selfupdate::LABEL)
+        .then(|| state.update_offer.take().map(|o| o.tag).unwrap_or_default());
     state.set_last_result(match success {
         Some(false) => match log {
             Some(path) => format!("failed: {label} -- log at {path}"),
             None => format!("failed: {label}"),
         },
+        Some(true) if installed_tag.is_some() => format!(
+            "done: pacpad {} installed -- restart pacpad to use it",
+            installed_tag.unwrap_or_default()
+        ),
         Some(true) => format!("done: {label}"),
         None => format!("stopped: {label}"),
     });

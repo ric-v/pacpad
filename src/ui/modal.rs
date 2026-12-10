@@ -90,6 +90,17 @@ pub fn render(frame: &mut Frame, area: Rect, modal: &Modal) {
         lines.push(Line::default());
     }
 
+    if let crate::txn::Action::SelfUpdate { tag, .. } = &modal.action {
+        lines.push(Line::styled(
+            format!(
+                " pacpad {} → {tag}; restart pacpad afterwards",
+                crate::selfupdate::CURRENT
+            ),
+            Style::default().fg(theme::fg_faint()),
+        ));
+        lines.push(Line::default());
+    }
+
     if matches!(modal.action, crate::txn::Action::Upgrade { .. }) {
         for (i, line) in PARTIAL_UPGRADE_WARNING.iter().enumerate() {
             let style = if i == 0 {
@@ -215,6 +226,7 @@ fn title_for(modal: &Modal) -> &'static str {
         Action::Upgrade { .. } => "Update Selected",
         Action::ListFiles { .. } => "List Files",
         Action::OpenUrl { .. } => "Open URL",
+        Action::SelfUpdate { .. } => "Update pacpad",
     }
 }
 
@@ -225,6 +237,9 @@ fn content_height(modal: &Modal) -> u16 {
     }
     if matches!(modal.action, crate::txn::Action::Remove { .. }) {
         h += 3;
+    }
+    if matches!(modal.action, crate::txn::Action::SelfUpdate { .. }) {
+        h += 2;
     }
     if matches!(modal.action, crate::txn::Action::Upgrade { .. }) {
         h += PARTIAL_UPGRADE_WARNING.len() as u16 + 1;
