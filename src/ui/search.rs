@@ -28,15 +28,15 @@ pub fn render_subheader(frame: &mut Frame, area: Rect, state: &AppState) {
     .split(area);
 
     let line = Line::from(vec![
-        Span::styled(" Search: ", Style::default().fg(theme::FG_FAINT)),
-        Span::styled("› ", Style::default().fg(theme::ACCENT)),
+        Span::styled(" Search: ", Style::default().fg(theme::fg_faint())),
+        Span::styled("› ", Style::default().fg(theme::accent())),
         Span::raw(state.search.query.clone()),
     ]);
     frame.render_widget(Paragraph::new(line), cols[0]);
     frame.render_widget(
         Paragraph::new(Line::styled(
             count_text,
-            Style::default().fg(theme::FG_FAINT),
+            Style::default().fg(theme::fg_faint()),
         ))
         .alignment(ratatui::layout::Alignment::Right),
         cols[1],
@@ -65,13 +65,19 @@ pub fn render_body(frame: &mut Frame, area: Rect, state: &AppState) {
 
 fn render_table(frame: &mut Frame, area: Rect, state: &AppState) {
     let header = Row::new(vec![
-        Cell::from(Span::styled("NAME", Style::default().fg(theme::FG_FAINT))),
+        Cell::from(Span::styled("NAME", Style::default().fg(theme::fg_faint()))),
         Cell::from(Span::styled(
             "VERSION",
-            Style::default().fg(theme::FG_FAINT),
+            Style::default().fg(theme::fg_faint()),
         )),
-        Cell::from(Span::styled("SOURCE", Style::default().fg(theme::FG_FAINT))),
-        Cell::from(Span::styled("STATUS", Style::default().fg(theme::FG_FAINT))),
+        Cell::from(Span::styled(
+            "SOURCE",
+            Style::default().fg(theme::fg_faint()),
+        )),
+        Cell::from(Span::styled(
+            "STATUS",
+            Style::default().fg(theme::fg_faint()),
+        )),
     ]);
 
     let mut rows: Vec<Row> = state
@@ -102,7 +108,7 @@ fn render_table(frame: &mut Frame, area: Rect, state: &AppState) {
         rows.push(Row::new(vec![Cell::from(Span::styled(
             format!("  {text}"),
             Style::default()
-                .fg(theme::FG_FAINT)
+                .fg(theme::fg_faint())
                 .add_modifier(Modifier::DIM),
         ))]));
     }
@@ -119,8 +125,8 @@ fn render_table(frame: &mut Frame, area: Rect, state: &AppState) {
         .column_spacing(1)
         .row_highlight_style(
             Style::default()
-                .bg(theme::ACCENT)
-                .fg(theme::BG)
+                .bg(theme::accent())
+                .fg(theme::bg())
                 .add_modifier(Modifier::BOLD),
         );
 
@@ -141,19 +147,19 @@ fn aur_row(pkg: &AurPackage, checked: bool) -> Row<'static> {
     if pkg.out_of_date.is_some() {
         name.push(Span::styled(
             "  (out of date)",
-            Style::default().fg(theme::RED),
+            Style::default().fg(theme::red()),
         ));
     }
     Row::new(vec![
         Cell::from(Line::from(name)),
         Cell::from(Span::styled(
             pkg.version.clone(),
-            Style::default().fg(theme::FG_DIM),
+            Style::default().fg(theme::fg_dim()),
         )),
-        Cell::from(Span::styled("[aur]", Style::default().fg(theme::AMBER))),
+        Cell::from(Span::styled("[aur]", Style::default().fg(theme::amber()))),
         Cell::from(Span::styled(
             format!("▲ {}", pkg.num_votes),
-            Style::default().fg(theme::FG_FAINT),
+            Style::default().fg(theme::fg_faint()),
         )),
     ])
 }
@@ -164,14 +170,14 @@ fn result_row(entry: &PackageEntry, matched_description: bool, checked: bool) ->
         .map(|r| format!("[{r}]"))
         .unwrap_or_else(|| "[aur]".to_string());
     let source_color = if entry.repo().is_some() {
-        theme::FG_FAINT
+        theme::fg_faint()
     } else {
-        theme::AMBER
+        theme::amber()
     };
     let (status, status_color) = if entry.is_installed() {
-        ("✓ installed", theme::GREEN)
+        ("✓ installed", theme::green())
     } else {
-        ("not installed", theme::FG_FAINT)
+        ("not installed", theme::fg_faint())
     };
 
     let check = Span::raw(if checked { "[x] " } else { "" });
@@ -179,7 +185,7 @@ fn result_row(entry: &PackageEntry, matched_description: bool, checked: bool) ->
         Line::from(vec![
             check,
             Span::raw(entry.name.clone()),
-            Span::styled("  (desc match)", Style::default().fg(theme::FG_FAINT)),
+            Span::styled("  (desc match)", Style::default().fg(theme::fg_faint())),
         ])
     } else {
         Line::from(vec![check, Span::raw(entry.name.clone())])
@@ -189,7 +195,7 @@ fn result_row(entry: &PackageEntry, matched_description: bool, checked: bool) ->
         Cell::from(name_line),
         Cell::from(Span::styled(
             entry.version().unwrap_or("").to_string(),
-            Style::default().fg(theme::FG_DIM),
+            Style::default().fg(theme::fg_dim()),
         )),
         Cell::from(Span::styled(source, Style::default().fg(source_color))),
         Cell::from(Span::styled(status, Style::default().fg(status_color))),

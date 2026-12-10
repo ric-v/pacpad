@@ -32,14 +32,14 @@ pub fn render_subheader(frame: &mut Frame, area: Rect, state: &AppState) {
             spans.push(Span::styled(
                 format!(" {} ", filter.label()),
                 Style::default()
-                    .bg(theme::ACCENT)
-                    .fg(theme::BG)
+                    .bg(theme::accent())
+                    .fg(theme::bg())
                     .add_modifier(Modifier::BOLD),
             ));
         } else {
             spans.push(Span::styled(
                 filter.label(),
-                Style::default().fg(theme::FG_DIM),
+                Style::default().fg(theme::fg_dim()),
             ));
         }
     }
@@ -62,7 +62,7 @@ pub fn render_subheader(frame: &mut Frame, area: Rect, state: &AppState) {
     frame.render_widget(
         Paragraph::new(Line::styled(
             sort_text,
-            Style::default().fg(theme::FG_FAINT),
+            Style::default().fg(theme::fg_faint()),
         ))
         .alignment(ratatui::layout::Alignment::Right),
         cols[1],
@@ -82,13 +82,13 @@ fn render_table(frame: &mut Frame, area: Rect, state: &AppState) {
     let header = Row::new(vec![
         Cell::from(""),
         Cell::from(""),
-        Cell::from(Span::styled("NAME", Style::default().fg(theme::FG_FAINT))),
+        Cell::from(Span::styled("NAME", Style::default().fg(theme::fg_faint()))),
         Cell::from(Span::styled(
             "VERSION",
-            Style::default().fg(theme::FG_FAINT),
+            Style::default().fg(theme::fg_faint()),
         )),
-        Cell::from(Span::styled("REPO", Style::default().fg(theme::FG_FAINT))),
-        Cell::from(Span::styled("SIZE", Style::default().fg(theme::FG_FAINT))),
+        Cell::from(Span::styled("REPO", Style::default().fg(theme::fg_faint()))),
+        Cell::from(Span::styled("SIZE", Style::default().fg(theme::fg_faint()))),
     ]);
 
     let rows: Vec<Row> = state
@@ -117,8 +117,8 @@ fn render_table(frame: &mut Frame, area: Rect, state: &AppState) {
         .column_spacing(1)
         .row_highlight_style(
             Style::default()
-                .bg(theme::ACCENT)
-                .fg(theme::BG)
+                .bg(theme::accent())
+                .fg(theme::bg())
                 .add_modifier(Modifier::BOLD),
         );
 
@@ -134,23 +134,23 @@ fn render_table(frame: &mut Frame, area: Rect, state: &AppState) {
 fn package_row<'a>(entry: &'a PackageEntry, checked: bool) -> Row<'a> {
     let checkbox = if checked { "[x]" } else { "[ ]" };
     let (dot, dot_color) = match entry.reason() {
-        Some(InstallReason::Explicit) => ("●", theme::GREEN),
-        Some(InstallReason::Dependency) => ("○", theme::FG_FAINT),
-        None => (" ", theme::FG_FAINT),
+        Some(InstallReason::Explicit) => ("●", theme::green()),
+        Some(InstallReason::Dependency) => ("○", theme::fg_faint()),
+        None => (" ", theme::fg_faint()),
     };
     let repo_label = entry
         .repo()
         .map(|r| format!("[{r}]"))
         .unwrap_or_else(|| "[aur]".to_string());
     let repo_color = if entry.repo().is_some() {
-        theme::FG_FAINT
+        theme::fg_faint()
     } else {
-        theme::AMBER
+        theme::amber()
     };
     let name_color = if matches!(entry.reason(), Some(InstallReason::Dependency)) {
-        theme::FG_DIM
+        theme::fg_dim()
     } else {
-        theme::FG
+        theme::fg()
     };
 
     Row::new(vec![
@@ -162,12 +162,12 @@ fn package_row<'a>(entry: &'a PackageEntry, checked: bool) -> Row<'a> {
         )),
         Cell::from(Span::styled(
             entry.version().unwrap_or("").to_string(),
-            Style::default().fg(theme::FG_DIM),
+            Style::default().fg(theme::fg_dim()),
         )),
         Cell::from(Span::styled(repo_label, Style::default().fg(repo_color))),
         Cell::from(Span::styled(
             detail::format_size(installed_size(entry)),
-            Style::default().fg(theme::FG_DIM),
+            Style::default().fg(theme::fg_dim()),
         )),
     ])
 }

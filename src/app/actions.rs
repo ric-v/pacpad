@@ -405,9 +405,12 @@ fn open_modal_for(state: &mut AppState, action: txn::Action) {
         _ => None,
     };
 
-    let command = txn::plan_command(&action, use_helper);
+    let command = match (&action, &state.distro_update) {
+        (txn::Action::UpdateSystem, Some(updater)) => txn::plan_distro_update(updater),
+        _ => txn::plan_command(&action, use_helper),
+    };
     let guard_reasons = if action.is_destructive_removal() {
-        txn::protected_among(target_entries.iter().copied())
+        txn::protected_among(target_entries.iter().copied(), state.omarchy)
             .into_iter()
             .map(|(name, reason)| (name.to_string(), reason))
             .collect()
@@ -1131,6 +1134,48 @@ pub(crate) mod tests {
             s.modal.as_ref().unwrap().command.display,
             "sudo pacman -Syu"
         );
+    }
+
+    #[test]
+    fn on_omarchy_u_runs_omarchy_update_instead_of_pacman() {
+        let mut s = updates_state();
+        s.set_omarchy(
+            "omarchy 4.0.0".to_string(),
+            Some("omarchy-update".to_string()),
+        );
+        assert!(s.host_label.starts_with("omarchy 4.0.0 · "));
+        apply(&mut s, Action::RequestUpdateSystem);
+        let modal = s.modal.as_ref().unwrap();
+        assert_eq!(modal.command.display, "omarchy-update");
+        assert!(!modal.is_guarded());
+    }
+
+    #[test]
+    fn omarchy_without_an_updater_keeps_the_plain_system_update() {
+        let mut s = updates_state();
+        s.set_omarchy("omarchy".to_string(), None);
+        apply(&mut s, Action::RequestUpdateSystem);
+        assert_eq!(
+            s.modal.as_ref().unwrap().command.display,
+            "sudo pacman -Syu"
+        );
+    }
+
+    #[test]
+    fn removing_hyprland_is_guarded_only_on_omarchy() {
+        for (omarchy, guarded) in [(false, false), (true, true)] {
+            let index = PackageIndex::build(vec![], vec![]);
+            let mut s = AppState::new(index, None);
+            if omarchy {
+                s.set_omarchy("omarchy".to_string(), None);
+            }
+            s.entries = vec![protected_entry("hyprland")];
+            s.recompute_installed();
+            s.tab = Tab::Installed;
+            s.installed.selected = 0;
+            apply(&mut s, Action::RequestRemove);
+            assert_eq!(s.modal.as_ref().unwrap().is_guarded(), guarded);
+        }
     }
 
     #[test]

@@ -272,6 +272,19 @@ fn run_tui(pacman_conf: &Path, dry_run: bool, no_aur: bool) -> anyhow::Result<()
     let launcher_config = Config::load();
     let aur_helper = crate::aur::helper::detect(&launcher_config);
     let mut state = AppState::new(index, aur_helper);
+    if let Some(omarchy) = crate::omarchy::Omarchy::detect() {
+        if launcher_config.omarchy_theme != Some(false) {
+            if let Some(palette) = omarchy
+                .theme_colors()
+                .and_then(|c| crate::ui::theme::Palette::from_omarchy(&c))
+            {
+                crate::ui::theme::init(palette);
+            }
+        }
+        let updater =
+            (launcher_config.omarchy_update != Some(false)).then(|| omarchy.update_program());
+        state.set_omarchy(omarchy.label(), updater);
+    }
     // Only the real interactive run gets the startup splash -- see the
     // doc comment on `AppState::splash_until_tick` for why this isn't
     // the constructor's default.

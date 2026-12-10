@@ -86,6 +86,7 @@ mod tests {
             terminal: Some("pacpad-definitely-not-a-real-terminal".to_string()),
             aur_helper: None,
             aur_search: None,
+            ..Default::default()
         };
         let new = NewTuiApp {
             name: "Test".to_string(),
