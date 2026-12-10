@@ -948,6 +948,9 @@ pub enum AppsAction {
     UpdateTui(PathBuf, NewTuiApp),
     RemoveWebapp(PathBuf),
     RemoveTui(PathBuf),
+    /// Removes one of Omarchy's own launchers by running Omarchy's
+    /// remove script for its kind (see `omarchy::remove_script`).
+    RemoveOmarchy(crate::launcher::entry::Kind, PathBuf),
     /// Launching is never gated by `--dry-run` -- opening a window
     /// changes nothing pacpad is responsible for undoing.
     Launch(String),
@@ -959,6 +962,9 @@ pub struct AppsState {
     pub tuiapps: Vec<ManagedEntry>,
     pub selected: usize,
     pub form: Option<AppForm>,
+    /// On Omarchy, also list Omarchy's own web apps and TUIs, after
+    /// pacpad's in each section. Set once at startup.
+    pub include_omarchy: bool,
 }
 
 impl AppsState {
@@ -968,6 +974,15 @@ impl AppsState {
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+
+    /// How many listed launchers are Omarchy's rather than pacpad's.
+    pub fn omarchy_count(&self) -> usize {
+        self.webapps
+            .iter()
+            .chain(&self.tuiapps)
+            .filter(|e| e.source == crate::launcher::entry::Source::Omarchy)
+            .count()
     }
 
     pub fn selected_entry(&self) -> Option<&ManagedEntry> {
@@ -984,6 +999,11 @@ impl AppsState {
     pub fn reload(&mut self, apps_dir: &std::path::Path) {
         self.webapps = crate::launcher::webapp::list(apps_dir);
         self.tuiapps = crate::launcher::tuiapp::list(apps_dir);
+        if self.include_omarchy {
+            let (webapps, tuis) = crate::omarchy::list_launchers(apps_dir);
+            self.webapps.extend(webapps);
+            self.tuiapps.extend(tuis);
+        }
         let len = self.len();
         if self.selected >= len {
             self.selected = len.saturating_sub(1);
@@ -1007,6 +1027,7 @@ mod apps_state_tests {
             command: None,
             window_class: None,
             created: None,
+            source: Default::default(),
         }
     }
 
@@ -1125,6 +1146,7 @@ mod apps_state_tests {
             tuiapps: vec![entry("C", LauncherKind::Tui)],
             selected: 0,
             form: None,
+            include_omarchy: false,
         };
         assert_eq!(apps.selected_entry().unwrap().name, "A");
         apps.selected = 2;
@@ -1282,5 +1304,27 @@ mod tests {
         state.set_tick(10);
         state.set_tick(4);
         assert_eq!(state.tick, 10);
+    }
+
+    #[test]
+    fn reload_appends_omarchy_launchers_only_when_enabled() {
+        let dir = std::env::temp_dir().join(format!("pacpad-apps-omarchy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("HEY.desktop"),
+            "[Desktop Entry]\nName=HEY\nExec=omarchy-webapp-handler-hey %u\n",
+        )
+        .unwrap();
+
+        let mut apps = AppsState::default();
+        apps.reload(&dir);
+        assert!(apps.is_empty());
+
+        apps.include_omarchy = true;
+        apps.reload(&dir);
+        assert_eq!(apps.webapps.len(), 1);
+        assert_eq!(apps.omarchy_count(), 1);
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

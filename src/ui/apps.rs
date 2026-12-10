@@ -11,24 +11,21 @@ use ratatui::Frame;
 
 use super::theme;
 use crate::app::state::AppState;
-use crate::launcher::entry::{Kind, ManagedEntry};
+use crate::launcher::entry::{Kind, ManagedEntry, Source};
 
 pub fn render_subheader(frame: &mut Frame, area: Rect, state: &AppState) {
-    let summary = format!(
-        "Managed by pacpad — {} web app{} · {} tui app{}",
-        state.apps.webapps.len(),
-        if state.apps.webapps.len() == 1 {
-            ""
-        } else {
-            "s"
-        },
-        state.apps.tuiapps.len(),
-        if state.apps.tuiapps.len() == 1 {
-            ""
-        } else {
-            "s"
-        },
+    let ours = |v: &[ManagedEntry]| v.iter().filter(|e| e.source == Source::Pacpad).count();
+    let plural = |n: usize| if n == 1 { "" } else { "s" };
+    let (webapps, tuis) = (ours(&state.apps.webapps), ours(&state.apps.tuiapps));
+    let mut summary = format!(
+        "Managed by pacpad — {webapps} web app{} · {tuis} tui app{}",
+        plural(webapps),
+        plural(tuis),
     );
+    let omarchy = state.apps.omarchy_count();
+    if omarchy > 0 {
+        summary.push_str(&format!(" · {omarchy} from Omarchy"));
+    }
     let cols = Layout::horizontal([Constraint::Min(0), Constraint::Length(14)]).split(area);
     frame.render_widget(
         Paragraph::new(Line::styled(
@@ -201,26 +198,34 @@ fn entry_row(entry: &ManagedEntry, glyph_color: Color) -> Row<'_> {
     let kind_label = match entry.kind {
         Kind::Webapp => "[webapp]".to_string(),
         Kind::Tui => {
-            let style = if entry.window_class.as_deref() == Some("pacpad-tui-tile") {
-                "tile"
-            } else {
-                "float"
-            };
+            let tile = matches!(
+                entry.window_class.as_deref(),
+                Some("pacpad-tui-tile" | "TUI.tile")
+            );
+            let style = if tile { "tile" } else { "float" };
             format!("[tui · {style}]")
         }
     };
     // `created` is already a full ISO8601 string (`X-PacPad-Created`
     // is stored formatted, not as a raw timestamp) -- just the date
     // portion belongs in the narrow column here.
-    let created = entry
-        .created
-        .as_deref()
-        .and_then(|s| s.split('T').next())
-        .unwrap_or("")
-        .to_string();
+    // Omarchy's launchers carry no creation date; the column names
+    // their owner instead, and their glyph is hollow.
+    let (created, glyph) = match entry.source {
+        Source::Omarchy => ("omarchy".to_string(), "□"),
+        Source::Pacpad => (
+            entry
+                .created
+                .as_deref()
+                .and_then(|s| s.split('T').next())
+                .unwrap_or("")
+                .to_string(),
+            "■",
+        ),
+    };
 
     Row::new(vec![
-        Cell::from(Span::styled("■", Style::default().fg(glyph_color))),
+        Cell::from(Span::styled(glyph, Style::default().fg(glyph_color))),
         Cell::from(entry.name.clone()),
         Cell::from(Span::styled(
             target.to_string(),

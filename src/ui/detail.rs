@@ -246,6 +246,9 @@ pub fn render_managed_entry(
         "WINDOW CLASS",
         entry.window_class.as_deref().unwrap_or("—"),
     );
+    if entry.source == crate::launcher::entry::Source::Omarchy {
+        meta_row(&mut lines, "MANAGED BY", "Omarchy");
+    }
     if let Some(created) = entry.created.as_deref().and_then(|s| s.split('T').next()) {
         meta_row(&mut lines, "CREATED", created);
     }

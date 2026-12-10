@@ -359,7 +359,8 @@ fn run_tui(pacman_conf: &Path, flags: TuiFlags) -> anyhow::Result<()> {
     let aur_helper = crate::aur::helper::detect(&launcher_config);
     let mut state = AppState::new(index, aur_helper);
     let mut omarchy_palette = None;
-    if let Some(omarchy) = crate::omarchy::Omarchy::detect() {
+    let omarchy = crate::omarchy::Omarchy::detect();
+    if let Some(omarchy) = &omarchy {
         if launcher_config.omarchy_theme != Some(false) {
             omarchy_palette = omarchy
                 .theme_colors()
@@ -387,6 +388,7 @@ fn run_tui(pacman_conf: &Path, flags: TuiFlags) -> anyhow::Result<()> {
     }
 
     let apps_dir = crate::xdg::applications_dir();
+    state.apps.include_omarchy = omarchy.is_some() && launcher_config.omarchy_apps != Some(false);
     state.apps.reload(&apps_dir);
 
     // AUR search runs on its own thread; the loop below only ever
@@ -502,7 +504,13 @@ fn run_tui(pacman_conf: &Path, flags: TuiFlags) -> anyhow::Result<()> {
         }
 
         if let Some(action) = state.apps_action.take() {
-            let result = run_apps_action(action, &apps_dir, &launcher_config, dry_run);
+            let result = run_apps_action(
+                action,
+                &apps_dir,
+                &launcher_config,
+                omarchy.as_ref(),
+                dry_run,
+            );
             state.set_last_result(result);
             state.apps.reload(&apps_dir);
         }
@@ -549,7 +557,13 @@ fn finish_pty(
 /// would write or delete a `.desktop` file (matching the package write
 /// path's own dry-run contract); launching is exempt, per this
 /// module's own doc comment on [`Cli::dry_run`].
-fn run_apps_action(action: AppsAction, apps_dir: &Path, config: &Config, dry_run: bool) -> String {
+fn run_apps_action(
+    action: AppsAction,
+    apps_dir: &Path,
+    config: &Config,
+    omarchy: Option<&crate::omarchy::Omarchy>,
+    dry_run: bool,
+) -> String {
     match action {
         AppsAction::CreateWebapp(new) => {
             if dry_run {
@@ -603,6 +617,35 @@ fn run_apps_action(action: AppsAction, apps_dir: &Path, config: &Config, dry_run
             match tuiapp::remove(&path) {
                 Ok(()) => "removed tui app".to_string(),
                 Err(e) => format!("error removing tui app: {e}"),
+            }
+        }
+        AppsAction::RemoveOmarchy(kind, path) => {
+            let Some(name) = crate::omarchy::launcher_id(&path) else {
+                return "error: launcher has no name".to_string();
+            };
+            let script = crate::omarchy::remove_script(kind);
+            if dry_run {
+                return format!("[dry-run] would run {script} {name:?}");
+            }
+            let program = match (crate::which::which(script), omarchy) {
+                (Some(_), _) | (None, None) => PathBuf::from(script),
+                (None, Some(o)) => o.root.join("bin").join(script),
+            };
+            // Omarchy's script, not pacpad, decides what to delete:
+            // it re-finds the launcher by name and also removes the
+            // icon it downloaded. Its desktop notification is
+            // redundant with pacpad's own status line.
+            match OsCommand::new(&program)
+                .arg(&name)
+                .env("OMARCHY_REMOVE_NOTIFY", "false")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+            {
+                Ok(s) if s.success() => format!("removed {name:?} with {script}"),
+                Ok(s) => format!("error: {script} {name:?} failed ({s})"),
+                Err(e) => format!("error running {script}: {e}"),
             }
         }
         AppsAction::Launch(exec) => {

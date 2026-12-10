@@ -75,6 +75,17 @@ pub struct NewEntry {
 /// parsed fresh from disk, never cached longer than one render/action
 /// cycle (the Apps tab rebuilds this list from disk every time it's
 /// entered, exactly like a filesystem listing would).
+/// Who created a launcher the Apps tab lists. Only `Pacpad` entries
+/// are ever edited or deleted by pacpad itself; `Omarchy` ones are
+/// listed read-only and removed through Omarchy's own remove scripts
+/// (see `crate::omarchy::list_launchers`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Source {
+    #[default]
+    Pacpad,
+    Omarchy,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ManagedEntry {
     pub path: PathBuf,
@@ -86,6 +97,7 @@ pub struct ManagedEntry {
     pub command: Option<String>,
     pub window_class: Option<String>,
     pub created: Option<String>,
+    pub source: Source,
 }
 
 /// A slug safe to use in a filename and as a window class: lowercase,
@@ -119,7 +131,7 @@ pub fn slugify(name: &str) -> String {
 /// tolerance of every other format reader in this codebase: a
 /// corrupt or hand-edited file degrades to "missing field", not a
 /// crash.
-fn parse_desktop_entry(text: &str) -> BTreeMap<String, String> {
+pub(crate) fn parse_desktop_entry(text: &str) -> BTreeMap<String, String> {
     let mut fields = BTreeMap::new();
     let mut in_target_section = false;
     for line in text.lines() {
@@ -157,6 +169,7 @@ fn parse_managed_entry(path: &Path, text: &str) -> Option<ManagedEntry> {
         command: fields.get(COMMAND_KEY).cloned(),
         window_class: fields.get("StartupWMClass").cloned(),
         created: fields.get(CREATED_KEY).cloned(),
+        source: Source::Pacpad,
     })
 }
 

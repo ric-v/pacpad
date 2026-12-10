@@ -67,6 +67,12 @@ all from one ratatui TUI.
   `omarchy-keyring` or `hyprland`. Opt out of either of the first two with
   `omarchy_theme = false` or `omarchy_update = false` in
   `~/.config/pacpad/config.toml`.
+- **Omarchy's web apps and TUIs in the Apps tab** — on Omarchy, the launchers
+  made by Omarchy's _Install > Web App_ and _Install > TUI_ (and the ones it
+  ships, like HEY and Activity Monitor) are listed under pacpad's own, marked
+  `omarchy`. `Enter` launches them and `d` removes them through Omarchy's own
+  `omarchy-webapp-remove`/`omarchy-tui-remove`. pacpad never edits or deletes
+  them itself. Hide them with `omarchy_apps = false`.
 - **Look and motion** — orphans show as ghosts, the selected row carries the
   chomper and multi-select boxes are pellets. `theme = "arcade"` (neon on
   black) or `theme = "mono"` picks a built-in palette (`NO_COLOR` always means

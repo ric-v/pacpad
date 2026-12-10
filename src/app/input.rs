@@ -26,6 +26,20 @@ pub fn map_key(state: &AppState, key: KeyEvent) -> Option<Action> {
         return Some(Action::DismissSplash);
     }
 
+    // No other binding uses Ctrl or Alt, and crossterm reports Ctrl+D
+    // as `Char('d')` with a modifier: without this, Ctrl+D (or a
+    // terminal's EOF) would remove the selected launcher, and Ctrl+R
+    // would reinstall a package. ASCII letters and digits only: AltGr
+    // arrives as Ctrl+Alt, and AltGr symbols (`@` on a German layout)
+    // must still reach the Search query.
+    if key
+        .modifiers
+        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        && matches!(key.code, KeyCode::Char(c) if c.is_ascii_alphanumeric())
+    {
+        return None;
+    }
+
     // The help sheet, once open, owns every key the same way a modal
     // does -- F1 (or Esc/q) closes it, nothing else reaches the tab
     // underneath while it's up.
@@ -225,6 +239,19 @@ mod tests {
 
     fn key_mod(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
         KeyEvent::new(code, modifiers)
+    }
+
+    #[test]
+    fn ctrl_and_alt_letters_are_not_their_plain_bindings() {
+        let mut s = state();
+        s.tab = Tab::Apps;
+        assert_eq!(
+            map_key(&s, key(KeyCode::Char('d'))),
+            Some(Action::RequestRemoveApp)
+        );
+        for m in [KeyModifiers::CONTROL, KeyModifiers::ALT] {
+            assert_eq!(map_key(&s, key_mod(KeyCode::Char('d'), m)), None);
+        }
     }
 
     #[test]
