@@ -180,8 +180,7 @@ pub fn latest_cached(
     let fresh = std::fs::metadata(cache)
         .and_then(|m| m.modified())
         .ok()
-        .and_then(|t| now.duration_since(t).ok())
-        .is_some_and(|age| age < CHECK_INTERVAL);
+        .is_some_and(|written| cache_is_fresh(written, now));
     if fresh {
         let tag = std::fs::read_to_string(cache).ok()?;
         let tag = tag.trim();
@@ -193,6 +192,17 @@ pub fn latest_cached(
     }
     let _ = std::fs::write(cache, result.as_deref().unwrap_or(""));
     result
+}
+
+/// Whether a cache written at `written` still answers at `now`. A
+/// write slightly after `now` (the clock moved on, or `now` was taken
+/// first) is fresh; one far in the future, from a wrong clock, is not,
+/// so a bad mtime can't silence the check forever.
+fn cache_is_fresh(written: SystemTime, now: SystemTime) -> bool {
+    match now.duration_since(written) {
+        Ok(age) => age < CHECK_INTERVAL,
+        Err(ahead) => ahead.duration() < CHECK_INTERVAL,
+    }
 }
 
 /// Checks on a background thread. The receiver yields one message:
@@ -225,6 +235,19 @@ mod tests {
             std::env::temp_dir().join(format!("pacpad-selfupdate-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir.join("latest-release")
+    }
+
+    #[test]
+    fn cache_freshness_tolerates_a_write_just_after_now() {
+        let now = SystemTime::now();
+        assert!(cache_is_fresh(now, now));
+        assert!(cache_is_fresh(now + Duration::from_millis(5), now));
+        assert!(cache_is_fresh(now - Duration::from_secs(3600), now));
+        assert!(!cache_is_fresh(
+            now - CHECK_INTERVAL - Duration::from_secs(1),
+            now
+        ));
+        assert!(!cache_is_fresh(now + CHECK_INTERVAL * 2, now));
     }
 
     #[test]
