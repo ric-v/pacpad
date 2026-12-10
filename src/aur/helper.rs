@@ -56,6 +56,7 @@ mod tests {
                 terminal: None,
                 aur_helper: Some("yay".to_string()),
                 aur_search: None,
+                ..Default::default()
             };
             assert_eq!(detect(&cfg), Some("yay".to_string()));
         }
@@ -68,6 +69,7 @@ mod tests {
             terminal: None,
             aur_helper: Some("pacpad-definitely-not-a-real-helper".to_string()),
             aur_search: None,
+            ..Default::default()
         };
         // Whatever this comes back as, it must never be the bogus
         // configured name -- that would mean we "detected" something

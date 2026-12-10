@@ -85,19 +85,19 @@ pub fn render(frame: &mut Frame, area: Rect, tick: u64) {
     let glyph = if f.mouth_open { "ᗧ" } else { "ᗤ" };
 
     let line = Line::from(vec![
-        Span::styled(f.before, Style::default().fg(theme::YELLOW)),
+        Span::styled(f.before, Style::default().fg(theme::yellow())),
         Span::styled(
             glyph,
             Style::default()
-                .fg(theme::YELLOW)
+                .fg(theme::yellow())
                 .add_modifier(Modifier::BOLD),
         ),
-        Span::styled(f.after, Style::default().fg(theme::FG_FAINT)),
+        Span::styled(f.after, Style::default().fg(theme::fg_faint())),
     ]);
 
     let hint = Line::styled(
         "press any key to skip",
-        Style::default().fg(theme::FG_FAINT),
+        Style::default().fg(theme::fg_faint()),
     );
 
     let [block] = Layout::vertical([Constraint::Length(2)])

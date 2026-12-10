@@ -129,6 +129,7 @@ mod tests {
             terminal: None,
             aur_helper: None,
             aur_search: None,
+            ..Default::default()
         };
         let new = NewWebapp {
             name: "Test".to_string(),
@@ -161,6 +162,7 @@ mod tests {
             terminal: None,
             aur_helper: None,
             aur_search: None,
+            ..Default::default()
         };
         let new = NewWebapp {
             name: "Excalidraw".to_string(),

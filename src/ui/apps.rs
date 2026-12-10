@@ -31,13 +31,16 @@ pub fn render_subheader(frame: &mut Frame, area: Rect, state: &AppState) {
     );
     let cols = Layout::horizontal([Constraint::Min(0), Constraint::Length(14)]).split(area);
     frame.render_widget(
-        Paragraph::new(Line::styled(summary, Style::default().fg(theme::FG_FAINT))),
+        Paragraph::new(Line::styled(
+            summary,
+            Style::default().fg(theme::fg_faint()),
+        )),
         cols[0],
     );
     frame.render_widget(
         Paragraph::new(Line::styled(
             "↵ launch",
-            Style::default().fg(theme::FG_FAINT),
+            Style::default().fg(theme::fg_faint()),
         ))
         .alignment(Alignment::Right),
         cols[1],
@@ -69,7 +72,7 @@ fn render_empty(frame: &mut Frame, area: Rect, tick: u64) {
 
     let mascot_line = Line::from(vec![
         Span::raw(" ".repeat(pos as usize)),
-        Span::styled(glyph, Style::default().fg(theme::YELLOW)),
+        Span::styled(glyph, Style::default().fg(theme::yellow())),
     ]);
 
     let lines = vec![
@@ -77,7 +80,7 @@ fn render_empty(frame: &mut Frame, area: Rect, tick: u64) {
         Line::styled(
             "No apps yet",
             Style::default()
-                .fg(theme::FG_DIM)
+                .fg(theme::fg_dim())
                 .add_modifier(Modifier::BOLD),
         ),
         Line::default(),
@@ -85,7 +88,7 @@ fn render_empty(frame: &mut Frame, area: Rect, tick: u64) {
         Line::default(),
         Line::styled(
             "a add a webapp · t add a TUI app",
-            Style::default().fg(theme::FG_FAINT),
+            Style::default().fg(theme::fg_faint()),
         ),
     ];
     frame.render_widget(Paragraph::new(lines).alignment(Alignment::Center), area);
@@ -141,7 +144,7 @@ fn render_table(frame: &mut Frame, area: Rect, state: &AppState) {
             rows[i],
             &state.apps.webapps,
             highlight,
-            theme::ACCENT,
+            theme::accent(),
         );
         i += 1;
     }
@@ -150,13 +153,13 @@ fn render_table(frame: &mut Frame, area: Rect, state: &AppState) {
         i += 1;
         let highlight = (state.apps.selected >= state.apps.webapps.len())
             .then(|| state.apps.selected - state.apps.webapps.len());
-        render_entries_table(frame, rows[i], &state.apps.tuiapps, highlight, theme::RED);
+        render_entries_table(frame, rows[i], &state.apps.tuiapps, highlight, theme::red());
     }
 }
 
 fn render_section_label(frame: &mut Frame, area: Rect, label: &str) {
     frame.render_widget(
-        Paragraph::new(Line::styled(label, Style::default().fg(theme::FG_FAINT))),
+        Paragraph::new(Line::styled(label, Style::default().fg(theme::fg_faint()))),
         area,
     );
 }
@@ -180,8 +183,8 @@ fn render_entries_table(
         .column_spacing(1)
         .row_highlight_style(
             Style::default()
-                .bg(theme::ACCENT)
-                .fg(theme::BG)
+                .bg(theme::accent())
+                .fg(theme::bg())
                 .add_modifier(Modifier::BOLD),
         );
 
@@ -221,13 +224,16 @@ fn entry_row(entry: &ManagedEntry, glyph_color: Color) -> Row<'_> {
         Cell::from(entry.name.clone()),
         Cell::from(Span::styled(
             target.to_string(),
-            Style::default().fg(theme::FG_FAINT),
+            Style::default().fg(theme::fg_faint()),
         )),
         Cell::from(Span::styled(
             kind_label,
-            Style::default().fg(theme::FG_FAINT),
+            Style::default().fg(theme::fg_faint()),
         )),
-        Cell::from(Span::styled(created, Style::default().fg(theme::FG_FAINT))),
+        Cell::from(Span::styled(
+            created,
+            Style::default().fg(theme::fg_faint()),
+        )),
     ])
 }
 

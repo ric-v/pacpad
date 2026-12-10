@@ -14,4 +14,4 @@ pub mod plan;
 
 pub use embed::{encode_key, PtySession, RunningView};
 pub use guard::{protected_among, CONFIRMATION_PHRASE};
-pub use plan::{plan as plan_command, Action, PlannedCommand};
+pub use plan::{plan as plan_command, plan_distro_update, Action, PlannedCommand};

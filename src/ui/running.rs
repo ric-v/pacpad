@@ -40,7 +40,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &RunningView, tick: u64) {
     let block = Block::bordered()
         .border_type(BorderType::Plain)
         .border_style(Style::default().fg(accent))
-        .style(Style::default().bg(theme::BG).fg(theme::FG))
+        .style(Style::default().bg(theme::bg()).fg(theme::fg()))
         .title(title)
         .title_alignment(Alignment::Center);
     let inner = block.inner(area);
@@ -57,25 +57,25 @@ fn title_and_color(view: &RunningView, tick: u64) -> (Line<'static>, RColor) {
             let mouth = if tick.is_multiple_of(2) { "ᗧ" } else { "ᗤ" };
             (
                 mouth.to_string(),
-                theme::YELLOW,
+                theme::yellow(),
                 format!("Running: {}", view.title),
             )
         }
         Some(true) => (
             "✓".to_string(),
-            theme::GREEN,
+            theme::green(),
             format!("Done: {}", view.title),
         ),
         Some(false) => (
             "✗".to_string(),
-            theme::RED,
+            theme::red(),
             format!("Failed: {}", view.title),
         ),
     };
     let title = Line::from(vec![Span::styled(
         format!(" {glyph} {label} "),
         Style::default()
-            .fg(theme::BG)
+            .fg(theme::bg())
             .bg(color)
             .add_modifier(Modifier::BOLD),
     )]);
@@ -89,7 +89,7 @@ fn render_footer(frame: &mut Frame, area: Rect, view: &RunningView) {
         "your keystrokes go to the running command -- Ctrl+C interrupts it, not pacpad"
     };
     frame.render_widget(
-        Paragraph::new(Line::styled(text, Style::default().fg(theme::FG_FAINT)))
+        Paragraph::new(Line::styled(text, Style::default().fg(theme::fg_faint())))
             .alignment(Alignment::Center),
         area,
     );
@@ -119,7 +119,8 @@ fn render_grid(frame: &mut Frame, area: Rect, view: &RunningView) {
                 .map(|c| c.ch)
                 .unwrap_or(' ');
             frame.render_widget(
-                Paragraph::new(ch.to_string()).style(Style::default().bg(theme::FG).fg(theme::BG)),
+                Paragraph::new(ch.to_string())
+                    .style(Style::default().bg(theme::fg()).fg(theme::bg())),
                 cell_rect,
             );
         }
@@ -159,8 +160,8 @@ fn render_row(cells: &[TermCell], max_cols: usize) -> Line<'static> {
 }
 
 fn cell_style(cell: &TermCell) -> Style {
-    let mut fg = convert(cell.fg).unwrap_or(theme::FG);
-    let mut bg = convert(cell.bg).unwrap_or(theme::BG);
+    let mut fg = convert(cell.fg).unwrap_or(theme::fg());
+    let mut bg = convert(cell.bg).unwrap_or(theme::bg());
     if cell.inverse {
         std::mem::swap(&mut fg, &mut bg);
     }

@@ -217,6 +217,17 @@ pub struct AppState {
     pub entries: Vec<PackageEntry>,
     pub required_names: HashSet<String>,
     pub host_label: String,
+    /// The distribution shown at the start of `host_label` -- the
+    /// `/etc/os-release` ID, or `omarchy <version>` on Omarchy.
+    pub distro: String,
+    /// Whether this system runs Omarchy: adds Omarchy's own packages
+    /// to the removal guard (see `txn::guard`).
+    pub omarchy: bool,
+    /// When set, "update system" runs this distribution updater
+    /// (`omarchy-update` on Omarchy) instead of `pacman`/the AUR
+    /// helper's `-Syu`. Decided at startup by the caller, like
+    /// `aur_helper`.
+    pub distro_update: Option<String>,
     /// Detected once at startup (a plain filesystem PATH scan done by
     /// the caller before `AppState::new` -- kept out of this
     /// constructor so state-building itself stays I/O-free). `None`
@@ -289,13 +300,17 @@ impl AppState {
     pub fn new(index: PackageIndex, aur_helper: Option<String>) -> Self {
         let counts = index.counts();
         let required_names = index.required_names();
-        let host_label = build_host_label(&counts);
+        let distro = distro_id();
+        let host_label = build_host_label(&distro, &counts);
         let entries = index.entries;
 
         let mut state = AppState {
             entries,
             required_names,
             host_label,
+            distro,
+            omarchy: false,
+            distro_update: None,
             aur_helper,
             tab: Tab::Installed,
             installed: InstalledState {
@@ -367,10 +382,22 @@ impl AppState {
     /// search query, ...) -- called by the main loop right after a
     /// handover returns, so the Installed/Search views reflect what
     /// actually changed without restarting the app.
+    /// Switches on Omarchy integration: the top bar names Omarchy,
+    /// its desktop packages join the removal guard, and, when
+    /// `update_program` is given, "update system" delegates to it.
+    pub fn set_omarchy(&mut self, label: String, update_program: Option<String>) {
+        self.omarchy = true;
+        self.distro_update = update_program;
+        if let Some((_, counts)) = self.host_label.split_once(" · ") {
+            self.host_label = format!("{label} · {counts}");
+        }
+        self.distro = label;
+    }
+
     pub fn reload(&mut self, index: PackageIndex) {
         let counts = index.counts();
         self.required_names = index.required_names();
-        self.host_label = build_host_label(&counts);
+        self.host_label = build_host_label(&self.distro, &counts);
         self.entries = index.entries;
         self.installed.checked.clear();
         self.search.checked.clear();
@@ -603,13 +630,10 @@ fn install_date(e: &PackageEntry) -> i64 {
     e.local.as_ref().and_then(|l| l.install_date).unwrap_or(0)
 }
 
-fn build_host_label(counts: &Counts) -> String {
+fn build_host_label(distro: &str, counts: &Counts) -> String {
     format!(
         "{} · {} pkgs · {} explicit · {} foreign",
-        distro_id(),
-        counts.total,
-        counts.explicit,
-        counts.foreign
+        distro, counts.total, counts.explicit, counts.foreign
     )
 }
 

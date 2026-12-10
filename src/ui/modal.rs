@@ -26,14 +26,14 @@ pub fn render(frame: &mut Frame, area: Rect, modal: &Modal) {
     frame.render_widget(Clear, popup);
 
     let accent_color = if modal.is_guarded() {
-        theme::RED
+        theme::red()
     } else {
-        theme::ACCENT
+        theme::accent()
     };
     let title = Line::from(vec![Span::styled(
         format!(" {} ", title_for(modal)),
         Style::default()
-            .fg(theme::BG)
+            .fg(theme::bg())
             .bg(accent_color)
             .add_modifier(Modifier::BOLD),
     )]);
@@ -41,7 +41,7 @@ pub fn render(frame: &mut Frame, area: Rect, modal: &Modal) {
     let block = Block::bordered()
         .border_type(BorderType::Plain)
         .border_style(Style::default().fg(accent_color))
-        .style(Style::default().bg(theme::BG).fg(theme::FG))
+        .style(Style::default().bg(theme::bg()).fg(theme::fg()))
         .title(title)
         .title_alignment(Alignment::Center);
     let inner = block.inner(popup);
@@ -54,15 +54,17 @@ pub fn render(frame: &mut Frame, area: Rect, modal: &Modal) {
         let noun = if count == 1 { "package" } else { "packages" };
         lines.push(Line::styled(
             format!(" {count} {noun}: {}", modal.action.packages().join(", ")),
-            Style::default().fg(theme::FG_DIM),
+            Style::default().fg(theme::fg_dim()),
         ));
         lines.push(Line::default());
     }
 
-    lines.push(Line::styled(" $", Style::default().fg(theme::FG_FAINT)));
+    lines.push(Line::styled(" $", Style::default().fg(theme::fg_faint())));
     lines.push(Line::styled(
         format!(" {}", modal.command.display),
-        Style::default().fg(theme::FG).add_modifier(Modifier::BOLD),
+        Style::default()
+            .fg(theme::fg())
+            .add_modifier(Modifier::BOLD),
     ));
     lines.push(Line::default());
 
@@ -74,11 +76,11 @@ pub fn render(frame: &mut Frame, area: Rect, modal: &Modal) {
         };
         lines.push(Line::styled(
             format!(" {hint}"),
-            Style::default().fg(theme::FG_FAINT),
+            Style::default().fg(theme::fg_faint()),
         ));
         lines.push(Line::styled(
             " r  toggle -Rns / -R",
-            Style::default().fg(theme::FG_FAINT),
+            Style::default().fg(theme::fg_faint()),
         ));
         lines.push(Line::default());
     }
@@ -87,10 +89,10 @@ pub fn render(frame: &mut Frame, area: Rect, modal: &Modal) {
         for (i, line) in PARTIAL_UPGRADE_WARNING.iter().enumerate() {
             let style = if i == 0 {
                 Style::default()
-                    .fg(theme::AMBER)
+                    .fg(theme::amber())
                     .add_modifier(Modifier::BOLD)
             } else {
-                Style::default().fg(theme::AMBER)
+                Style::default().fg(theme::amber())
             };
             lines.push(Line::styled(*line, style));
         }
@@ -100,25 +102,29 @@ pub fn render(frame: &mut Frame, area: Rect, modal: &Modal) {
     if modal.is_guarded() {
         lines.push(Line::styled(
             " ⚠ this touches a protected package:",
-            Style::default().fg(theme::RED).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(theme::red())
+                .add_modifier(Modifier::BOLD),
         ));
         for (name, reason) in &modal.guard_reasons {
             lines.push(Line::styled(
                 format!("   {name} — {reason}"),
-                Style::default().fg(theme::RED),
+                Style::default().fg(theme::red()),
             ));
         }
         lines.push(Line::default());
         lines.push(Line::from(vec![
             Span::styled(
                 format!(" type {CONFIRMATION_PHRASE} to confirm: "),
-                Style::default().fg(theme::FG_DIM),
+                Style::default().fg(theme::fg_dim()),
             ),
             Span::styled(
                 modal.typed.clone(),
-                Style::default().fg(theme::RED).add_modifier(Modifier::BOLD),
+                Style::default()
+                    .fg(theme::red())
+                    .add_modifier(Modifier::BOLD),
             ),
-            Span::styled("█", Style::default().fg(theme::RED)),
+            Span::styled("█", Style::default().fg(theme::red())),
         ]));
         lines.push(Line::default());
     }
@@ -140,27 +146,27 @@ pub fn render(frame: &mut Frame, area: Rect, modal: &Modal) {
 
 fn render_footer(frame: &mut Frame, area: Rect, modal: &Modal) {
     let confirm_color = if modal.can_confirm() {
-        theme::GREEN
+        theme::green()
     } else {
-        theme::FG_FAINT
+        theme::fg_faint()
     };
     let spans = vec![
         Span::styled(
             " esc ",
             Style::default()
-                .bg(theme::FG_FAINT)
-                .fg(theme::BG)
+                .bg(theme::fg_faint())
+                .fg(theme::bg())
                 .add_modifier(Modifier::BOLD),
         ),
-        Span::styled(" cancel  ", Style::default().fg(theme::FG_DIM)),
+        Span::styled(" cancel  ", Style::default().fg(theme::fg_dim())),
         Span::styled(
             " enter ",
             Style::default()
                 .bg(confirm_color)
-                .fg(theme::BG)
+                .fg(theme::bg())
                 .add_modifier(Modifier::BOLD),
         ),
-        Span::styled(" confirm", Style::default().fg(theme::FG_DIM)),
+        Span::styled(" confirm", Style::default().fg(theme::fg_dim())),
     ];
     frame.render_widget(Paragraph::new(Line::from(spans)), area);
 }
@@ -174,7 +180,7 @@ pub const PARTIAL_UPGRADE_WARNING: &[&str] = &[
     " ⚠ partial upgrade: Arch does not support this",
     "   updating only some packages can pull in a newer",
     "   library that breaks the ones you left behind.",
-    "   safer: esc, then u for a full update (pacman -Syu)",
+    "   safer: esc, then u for a full system update",
 ];
 
 fn title_for(modal: &Modal) -> &'static str {

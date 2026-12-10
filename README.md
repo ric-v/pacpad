@@ -42,6 +42,15 @@ all from one ratatui TUI.
   prompt, pacman's provider/conflict prompts, and yay's PKGBUILD review all
   still work exactly as they would in a real terminal — you just never leave
   pacpad to see them.
+- **Omarchy-aware** — on [Omarchy](https://omarchy.org) (3.x checkout or the
+  packaged 4.x), pacpad picks up the current Omarchy theme from its
+  `colors.toml` and switches with it, runs `omarchy-update` for a full system
+  update (snapshot, keyring, migrations and AUR updates, the same as Omarchy's
+  own menu), shows the Omarchy version in the top bar, and asks for typed
+  confirmation before removing `omarchy`, `omarchy-settings`,
+  `omarchy-keyring` or `hyprland`. Opt out of either of the first two with
+  `omarchy_theme = false` or `omarchy_update = false` in
+  `~/.config/pacpad/config.toml`.
 - Direct pacman database parsing (no `libalpm` FFI), so pacpad keeps working
   across pacman upgrades that bump its soname.
 

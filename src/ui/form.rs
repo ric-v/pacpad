@@ -40,13 +40,13 @@ pub fn render(frame: &mut Frame, area: Rect, form: &AppForm) {
     };
     let block = Block::bordered()
         .border_type(BorderType::Plain)
-        .border_style(Style::default().fg(theme::ACCENT))
-        .style(Style::default().bg(theme::BG).fg(theme::FG))
+        .border_style(Style::default().fg(theme::accent()))
+        .style(Style::default().bg(theme::bg()).fg(theme::fg()))
         .title(Line::from(Span::styled(
             title,
             Style::default()
-                .fg(theme::BG)
-                .bg(theme::ACCENT)
+                .fg(theme::bg())
+                .bg(theme::accent())
                 .add_modifier(Modifier::BOLD),
         )))
         .title_alignment(Alignment::Center);
@@ -140,11 +140,15 @@ fn render_field(frame: &mut Frame, area: Rect, label: &str, field: &TextField, f
     .split(area);
 
     frame.render_widget(
-        Paragraph::new(Line::styled(label, Style::default().fg(theme::FG_FAINT))),
+        Paragraph::new(Line::styled(label, Style::default().fg(theme::fg_faint()))),
         rows[0],
     );
 
-    let value_color = if focused { theme::FG } else { theme::FG_DIM };
+    let value_color = if focused {
+        theme::fg()
+    } else {
+        theme::fg_dim()
+    };
     frame.render_widget(
         Paragraph::new(Line::styled(
             field.value.clone(),
@@ -154,9 +158,9 @@ fn render_field(frame: &mut Frame, area: Rect, label: &str, field: &TextField, f
     );
 
     let underline_color = if focused {
-        theme::ACCENT
+        theme::accent()
     } else {
-        theme::BORDER
+        theme::border()
     };
     frame.render_widget(
         Paragraph::new(Line::styled(
@@ -183,30 +187,30 @@ fn render_style_toggle(frame: &mut Frame, area: Rect, style: WindowStyle, focuse
         "WINDOW STYLE"
     };
     frame.render_widget(
-        Paragraph::new(Line::styled(label, Style::default().fg(theme::FG_FAINT))),
+        Paragraph::new(Line::styled(label, Style::default().fg(theme::fg_faint()))),
         rows[0],
     );
 
     let (float_style, tile_style) = match style {
         WindowStyle::Float => (
             Style::default()
-                .bg(theme::ACCENT)
-                .fg(theme::BG)
+                .bg(theme::accent())
+                .fg(theme::bg())
                 .add_modifier(Modifier::BOLD),
-            Style::default().fg(theme::FG_DIM),
+            Style::default().fg(theme::fg_dim()),
         ),
         WindowStyle::Tile => (
-            Style::default().fg(theme::FG_DIM),
+            Style::default().fg(theme::fg_dim()),
             Style::default()
-                .bg(theme::ACCENT)
-                .fg(theme::BG)
+                .bg(theme::accent())
+                .fg(theme::bg())
                 .add_modifier(Modifier::BOLD),
         ),
     };
     let border = if focused {
-        theme::ACCENT
+        theme::accent()
     } else {
-        theme::BORDER
+        theme::border()
     };
     let line = Line::from(vec![
         Span::styled(" Float ", float_style),
@@ -224,7 +228,7 @@ fn render_error(frame: &mut Frame, area: Rect, message: &str) {
     frame.render_widget(
         Paragraph::new(Line::styled(
             format!("⚠ {message}"),
-            Style::default().fg(theme::RED),
+            Style::default().fg(theme::red()),
         )),
         rows[1],
     );
@@ -236,27 +240,27 @@ fn render_footer(frame: &mut Frame, area: Rect, editing: bool) {
         Span::styled(
             " esc ",
             Style::default()
-                .bg(theme::FG_FAINT)
-                .fg(theme::BG)
+                .bg(theme::fg_faint())
+                .fg(theme::bg())
                 .add_modifier(Modifier::BOLD),
         ),
-        Span::styled(" cancel  ", Style::default().fg(theme::FG_DIM)),
+        Span::styled(" cancel  ", Style::default().fg(theme::fg_dim())),
         Span::styled(
             " tab ",
             Style::default()
-                .bg(theme::FG_FAINT)
-                .fg(theme::BG)
+                .bg(theme::fg_faint())
+                .fg(theme::bg())
                 .add_modifier(Modifier::BOLD),
         ),
-        Span::styled(" next field  ", Style::default().fg(theme::FG_DIM)),
+        Span::styled(" next field  ", Style::default().fg(theme::fg_dim())),
         Span::styled(
             " enter ",
             Style::default()
-                .bg(theme::GREEN)
-                .fg(theme::BG)
+                .bg(theme::green())
+                .fg(theme::bg())
                 .add_modifier(Modifier::BOLD),
         ),
-        Span::styled(submit_label, Style::default().fg(theme::FG_DIM)),
+        Span::styled(submit_label, Style::default().fg(theme::fg_dim())),
     ];
     frame.render_widget(Paragraph::new(Line::from(spans)), area);
 }

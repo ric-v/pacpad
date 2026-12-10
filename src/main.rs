@@ -4,6 +4,7 @@ mod aur;
 mod cli;
 mod config;
 mod launcher;
+mod omarchy;
 mod term;
 mod time;
 mod txn;

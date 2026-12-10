@@ -25,16 +25,16 @@ pub fn render_subheader(frame: &mut Frame, area: Rect, state: &AppState) {
             if count == 1 { "" } else { "s" }
         ),
         Style::default().fg(if count > 0 {
-            theme::AMBER
+            theme::amber()
         } else {
-            theme::FG_DIM
+            theme::fg_dim()
         }),
     )];
     let checked = state.updates.checked.len();
     if checked > 0 {
         spans.push(Span::styled(
             format!("  ·  {checked} selected"),
-            Style::default().fg(theme::FG_DIM),
+            Style::default().fg(theme::fg_dim()),
         ));
     }
     let note = "from local sync dbs";
@@ -45,7 +45,7 @@ pub fn render_subheader(frame: &mut Frame, area: Rect, state: &AppState) {
     .split(area);
     frame.render_widget(Paragraph::new(Line::from(spans)), cols[0]);
     frame.render_widget(
-        Paragraph::new(Line::styled(note, Style::default().fg(theme::FG_FAINT)))
+        Paragraph::new(Line::styled(note, Style::default().fg(theme::fg_faint())))
             .alignment(ratatui::layout::Alignment::Right),
         cols[1],
     );
@@ -62,12 +62,12 @@ pub fn render_body(frame: &mut Frame, area: Rect, state: &AppState) {
             Line::styled(
                 "Everything is up to date",
                 Style::default()
-                    .fg(theme::GREEN)
+                    .fg(theme::green())
                     .add_modifier(Modifier::BOLD),
             ),
             Line::styled(
                 "u runs a full system update, which also refreshes the repo databases",
-                Style::default().fg(theme::FG_FAINT),
+                Style::default().fg(theme::fg_faint()),
             ),
         ];
         frame.render_widget(
@@ -81,7 +81,7 @@ pub fn render_body(frame: &mut Frame, area: Rect, state: &AppState) {
 }
 
 fn render_table(frame: &mut Frame, area: Rect, state: &AppState) {
-    let faint = Style::default().fg(theme::FG_FAINT);
+    let faint = Style::default().fg(theme::fg_faint());
     let header = Row::new(vec![
         Cell::from(""),
         Cell::from(Span::styled("NAME", faint)),
@@ -115,8 +115,8 @@ fn render_table(frame: &mut Frame, area: Rect, state: &AppState) {
         .column_spacing(1)
         .row_highlight_style(
             Style::default()
-                .bg(theme::ACCENT)
-                .fg(theme::BG)
+                .bg(theme::accent())
+                .fg(theme::bg())
                 .add_modifier(Modifier::BOLD),
         );
 
@@ -141,11 +141,14 @@ fn update_row(entry: &PackageEntry, checked: bool) -> Row<'static> {
         Cell::from(if checked { "[x]" } else { "[ ]" }),
         Cell::from(Span::styled(
             entry.name.clone(),
-            Style::default().fg(theme::FG),
+            Style::default().fg(theme::fg()),
         )),
-        Cell::from(Span::styled(installed, Style::default().fg(theme::FG_DIM))),
-        Cell::from(Span::styled("→", Style::default().fg(theme::FG_FAINT))),
-        Cell::from(Span::styled(available, Style::default().fg(theme::GREEN))),
-        Cell::from(Span::styled(repo, Style::default().fg(theme::FG_FAINT))),
+        Cell::from(Span::styled(
+            installed,
+            Style::default().fg(theme::fg_dim()),
+        )),
+        Cell::from(Span::styled("→", Style::default().fg(theme::fg_faint()))),
+        Cell::from(Span::styled(available, Style::default().fg(theme::green()))),
+        Cell::from(Span::styled(repo, Style::default().fg(theme::fg_faint()))),
     ])
 }

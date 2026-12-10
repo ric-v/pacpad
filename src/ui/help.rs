@@ -80,14 +80,14 @@ pub fn render(frame: &mut Frame, area: Rect) {
     let title = Line::from(vec![Span::styled(
         " Keybindings ",
         Style::default()
-            .fg(theme::BG)
-            .bg(theme::ACCENT)
+            .fg(theme::bg())
+            .bg(theme::accent())
             .add_modifier(Modifier::BOLD),
     )]);
     let block = Block::bordered()
         .border_type(BorderType::Plain)
-        .border_style(Style::default().fg(theme::ACCENT))
-        .style(Style::default().bg(theme::BG).fg(theme::FG))
+        .border_style(Style::default().fg(theme::accent()))
+        .style(Style::default().bg(theme::bg()).fg(theme::fg()))
         .title(title)
         .title_alignment(Alignment::Center);
     let inner = block.inner(popup);
@@ -101,20 +101,20 @@ pub fn render(frame: &mut Frame, area: Rect) {
         lines.push(Line::styled(
             format!(" {}", section.title),
             Style::default()
-                .fg(theme::ACCENT)
+                .fg(theme::accent())
                 .add_modifier(Modifier::BOLD),
         ));
         for (key, label) in section.bindings {
             lines.push(Line::from(vec![
-                Span::styled(format!("  {key:<12}"), Style::default().fg(theme::FG)),
-                Span::styled(*label, Style::default().fg(theme::FG_DIM)),
+                Span::styled(format!("  {key:<12}"), Style::default().fg(theme::fg())),
+                Span::styled(*label, Style::default().fg(theme::fg_dim())),
             ]));
         }
     }
     lines.push(Line::default());
     lines.push(Line::styled(
         " F1 / esc  close",
-        Style::default().fg(theme::FG_FAINT),
+        Style::default().fg(theme::fg_faint()),
     ));
 
     frame.render_widget(Paragraph::new(lines), inner);

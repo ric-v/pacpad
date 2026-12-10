@@ -332,6 +332,7 @@ mod tests {
             terminal: Some("kitty".to_string()),
             aur_helper: None,
             aur_search: None,
+            ..Default::default()
         };
         // Only meaningful if kitty happens to be on this machine's
         // PATH; if not, resolve() correctly falls through instead,
@@ -349,6 +350,7 @@ mod tests {
             terminal: Some("pacpad-definitely-not-a-real-terminal".to_string()),
             aur_helper: None,
             aur_search: None,
+            ..Default::default()
         };
         // Must fall through to detection rather than returning a
         // terminal that doesn't actually exist on this machine.
