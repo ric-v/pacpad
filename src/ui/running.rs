@@ -224,6 +224,24 @@ fn lane(
     cells
 }
 
+/// The finish: a fresh row of pellets that the chomper clears in one
+/// quick lap, then he waits at the end with everything eaten.
+fn victory_lane(width: usize, ticks: u64) -> Vec<Lane> {
+    let width = width.max(4);
+    const LAP_TICKS: usize = 12;
+    let pos = if glyphs::motion() {
+        ((ticks as usize) * width / LAP_TICKS).min(width - 1)
+    } else {
+        width - 1
+    };
+    let mut cells = vec![Lane::Pellet; width];
+    for c in cells.iter_mut().take(pos) {
+        *c = Lane::Eaten;
+    }
+    cells[pos] = Lane::Chomper;
+    cells
+}
+
 fn lane_spans(cells: &[Lane], tick: u64) -> Line<'static> {
     let spans: Vec<Span> = cells
         .iter()
@@ -270,13 +288,17 @@ fn render_overlay(frame: &mut Frame, area: Rect, view: &RunningView, tick: u64) 
         p.fraction
     };
 
-    let mut lines: Vec<Line> = vec![
-        lane_spans(&lane(width, fraction, p.packages, tick, failed), tick),
-        Line::default(),
-    ];
+    let finish_ticks = view
+        .finished_for
+        .map(|d| (d.as_millis() / crate::app::state::TICK.as_millis()) as u64);
+    let cells = match (view.finished, finish_ticks) {
+        (Some(true), Some(t)) => victory_lane(width, t),
+        _ => lane(width, fraction, p.packages, tick, failed),
+    };
+    let mut lines: Vec<Line> = vec![lane_spans(&cells, tick), Line::default()];
 
     let (phase_text, phase_color) = match view.finished {
-        Some(true) => ("done".to_string(), theme::green()),
+        Some(true) => (format!("✓ {}", "all done"), theme::green()),
         Some(false) => ("failed".to_string(), theme::red()),
         None if p.phase == Phase::Building => (p.label.clone(), theme::amber()),
         None => (p.label.clone(), theme::accent()),
@@ -302,12 +324,16 @@ fn render_overlay(frame: &mut Frame, area: Rect, view: &RunningView, tick: u64) 
     lines.push(Line::from(phase));
 
     let mut detail: Vec<String> = Vec::new();
-    if let Some(n) = p.packages {
+    if let Some(stats) = p.stats.as_ref().filter(|_| view.finished.is_none()) {
+        // pacman's own numbers while it downloads: files, size, speed,
+        // time left.
+        detail.push(stats.clone());
+    } else if let Some(n) = p.packages {
         detail.push(format!("{n} package{}", if n == 1 { "" } else { "s" }));
     }
     if let Some(f) = fraction {
         detail.push(format!("{}%", (f * 100.0).round() as u32));
-    } else if view.finished.is_none() {
+    } else if view.finished.is_none() && p.phase == Phase::Building {
         detail.push("building from the AUR".to_string());
     }
     lines.push(Line::styled(
@@ -366,7 +392,10 @@ fn render_overlay(frame: &mut Frame, area: Rect, view: &RunningView, tick: u64) 
         };
         let title = match view.prompt {
             Some(Prompt::Password { .. }) => " password ",
-            Some(Prompt::Confirm { .. }) => " pacman asks ",
+            Some(Prompt::Confirm {
+                keys_only: false, ..
+            }) => " pacman asks ",
+            Some(Prompt::Confirm { .. }) => " question ",
             _ => " choose a provider ",
         };
         let card_block = Block::bordered()
@@ -642,6 +671,7 @@ mod tests {
             choice_index: 0,
             scroll: 0,
             log_path: None,
+            finished_for: None,
         }
     }
 
@@ -684,6 +714,47 @@ mod tests {
     }
 
     #[test]
+    fn the_victory_lap_clears_a_fresh_row_then_waits_at_the_end() {
+        let start = victory_lane(24, 0);
+        assert_eq!(start[0], Lane::Chomper);
+        assert!(start[1..].iter().all(|c| *c == Lane::Pellet));
+        let mid = victory_lane(24, 6);
+        let pos = mid.iter().position(|c| *c == Lane::Chomper).unwrap();
+        assert!(pos > 6 && pos < 23, "{pos}");
+        let end = victory_lane(24, 40);
+        assert_eq!(end[23], Lane::Chomper);
+        assert!(end[..23].iter().all(|c| *c == Lane::Eaten));
+    }
+
+    #[test]
+    fn download_stats_from_pacman_show_under_the_phase() {
+        let mut v = view(ViewMode::Overlay);
+        let mut t = crate::txn::progress::ProgressTracker::new();
+        t.observe(":: Retrieving packages...");
+        t.observe_total(
+            &crate::txn::progress::parse_total(
+                "Total (7/8)  115.3 MiB  5.89 MiB/s 03:56 [---c o o] 7%",
+            )
+            .unwrap(),
+        );
+        v.progress = t.snapshot();
+        let text = draw(&v);
+        assert!(text.contains("7/8 files"), "{text}");
+        assert!(text.contains("5.89 MiB/s"), "{text}");
+        assert!(text.contains("03:56 left"), "{text}");
+    }
+
+    #[test]
+    fn a_finished_run_says_so() {
+        let mut v = view(ViewMode::Overlay);
+        v.finished = Some(true);
+        v.finished_for = Some(std::time::Duration::from_millis(200));
+        let text = draw(&v);
+        assert!(text.contains("all done"), "{text}");
+        assert!(text.contains("Done: Installing fd"), "{text}");
+    }
+
+    #[test]
     fn a_failed_run_puts_a_ghost_where_the_chomper_stopped() {
         let cells = lane(10, Some(0.3), None, 0, true);
         assert!(cells.contains(&Lane::Ghost));
@@ -717,6 +788,7 @@ mod tests {
             question: "Proceed with installation? [Y/n]".to_string(),
             default_yes: true,
             summary: vec!["Packages (1) fd-10.2.0-1".to_string()],
+            keys_only: false,
         });
         let text = draw(&v);
         assert!(text.contains("pacman asks"), "{text}");

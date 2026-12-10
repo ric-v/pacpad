@@ -162,8 +162,12 @@ pub fn plan(action: &Action, aur_helper: Option<&str>) -> PlannedCommand {
 /// in `sudo`: like an AUR helper, it elevates itself for the steps
 /// that need it, and running the whole thing as root would also run
 /// its AUR builds and per-user migrations as root.
+///
+/// `-y` skips `omarchy-update`'s own "Continue with update?" question:
+/// pacpad's confirm modal has already asked it, and answering a second,
+/// full-screen gum prompt mid-run was the step people got stuck on.
 pub fn plan_distro_update(program: &str) -> PlannedCommand {
-    PlannedCommand::new(program, Vec::new())
+    PlannedCommand::new(program, vec!["-y".to_string()])
 }
 
 /// Whether a planned command is a package transaction the animated
@@ -199,7 +203,8 @@ pub fn overlay_label(cmd: &PlannedCommand) -> String {
         ),
         k => format!("{verb} {k} packages"),
     };
-    if cmd.args.is_empty() || flag.starts_with("-Syu") || flag == "-Su" {
+    let distro_updater = cmd.program.ends_with(crate::omarchy::UPDATE_COMMAND);
+    if distro_updater || cmd.args.is_empty() || flag.starts_with("-Syu") || flag == "-Su" {
         return "Updating the system".to_string();
     }
     if flag.starts_with("-R") {
@@ -420,11 +425,11 @@ mod tests {
     }
 
     #[test]
-    fn distro_update_runs_the_updater_bare_without_sudo() {
+    fn distro_update_runs_the_updater_without_sudo_or_its_own_question() {
         let cmd = plan_distro_update("omarchy-update");
         assert_eq!(cmd.program, "omarchy-update");
-        assert!(cmd.args.is_empty());
-        assert_eq!(cmd.display, "omarchy-update");
+        assert_eq!(cmd.args, vec!["-y"]);
+        assert_eq!(cmd.display, "omarchy-update -y");
     }
 
     #[test]

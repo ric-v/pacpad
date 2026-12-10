@@ -45,19 +45,23 @@ all from one ratatui TUI.
 - **Pacman overlay** — while a transaction runs, pacpad shows a chomper eating
   its way along a progress row (one power pellet per package) with the phase
   pacman is in, instead of the raw output. The sudo password, pacman's
-  "Proceed with installation?" and its provider choice get small pacpad cards;
-  any other question, or output that stops while the cursor waits after some
-  text, switches to the real terminal on its own. Press `l` to see the
-  terminal at any time, `F2` to go back, and `Shift+PgUp`/`PgDn` to scroll it.
-  A failed run opens on the terminal, and every run is logged under
+  "Proceed with installation?", its provider choice and `gum`-style Yes/No
+  questions get small pacpad cards; any other question, a full-screen program,
+  or output that stops while the cursor waits after some text, switches to the
+  real terminal on its own, and the overlay comes back once the question is
+  answered and output flows again. The bar follows pacman's own counters and
+  its `Total` download line (files, size, speed and time left show under the
+  phase). Press `l` to see the terminal at any time, `F2` to go back, and
+  `Shift+PgUp`/`PgDn` to scroll it. A failed run opens on the terminal, and every run is logged under
   `~/.cache/pacpad/logs/` (the newest 20 are kept). To recognise pacman's
   messages, transactions run with `LC_MESSAGES=C` while the overlay is on; turn
   that off with `overlay_english = false`, or the overlay itself with
   `--no-overlay` or `overlay = false`.
 - **Omarchy-aware** — on [Omarchy](https://omarchy.org) (3.x checkout or the
   packaged 4.x), pacpad picks up the current Omarchy theme from its
-  `colors.toml` and switches with it, runs `omarchy-update` for a full system
-  update (snapshot, keyring, migrations and AUR updates, the same as Omarchy's
+  `colors.toml` and switches with it, runs `omarchy-update -y` for a full
+  system update (pacpad has already asked, so Omarchy's own "Continue?" is
+  skipped; snapshot, keyring, migrations and AUR updates, the same as Omarchy's
   own menu), shows the Omarchy version in the top bar, and asks for typed
   confirmation before removing `omarchy`, `omarchy-settings`,
   `omarchy-keyring` or `hyprland`. Opt out of either of the first two with
