@@ -177,23 +177,47 @@ omarchy_apps = true      # list managed desktop webapps & TUIs in Apps tab
 
 ## Install
 
-Requires **Rust ≥ 1.88** (`edition = "2021"`) and `pacman`:
+On Arch Linux or an Arch-based distro (Omarchy, EndeavourOS, Manjaro, CachyOS), one line installs the prebuilt binary from the latest release as a pacman package:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/ric-v/pacpad/main/scripts/install.sh | bash
+```
+
+It downloads the `x86_64` binary, checks it against the release's `sha256`, and installs it with `makepkg -si` as `pacpad-bin`, so pacman tracks it and `sudo pacman -R pacpad-bin` removes it. Run it as your normal user; it asks for `sudo` only to install. It needs `base-devel` (`sudo pacman -S --needed base-devel`).
+
+| Option | What it does |
+|---|---|
+| `--version v0.1.0` | Install that release instead of the latest |
+| `--source` | Build the release from source (package `pacpad`; pulls in `rust` to build) |
+| `--git` | Build the current `main` branch (package `pacpad-git`) |
+| `--local` | Skip pacman and put the binary in `~/.local/bin` (`--prefix DIR` for `DIR/bin`) |
+| `--uninstall` | Remove whichever pacpad package or local binary is installed |
+
+Pass options after `bash -s --`, for example `curl -fsSL .../install.sh | bash -s -- --git`.
+
+### Build from a checkout
+
+Requires **Rust ≥ 1.88** (`edition = "2021"`):
 
 ```bash
 git clone https://github.com/ric-v/pacpad && cd pacpad
-cargo build --release
-install -Dm755 target/release/pacpad ~/.local/bin/pacpad
+scripts/build.sh            # release build + dist/pacpad-vX.Y.Z-x86_64-unknown-linux-gnu.tar.gz and .sha256
+scripts/build.sh --pkg      # ...and an Arch package, dist/pacpad-bin-X.Y.Z-1-x86_64.pkg.tar.zst
+scripts/build.sh --install  # ...and install it with pacman -U
 ```
+
+Add `--test` to run the test suite first. Plain `cargo build --release` works too.
 
 <details>
-<summary>PKGBUILD &amp; release workflow (not on AUR yet)</summary>
+<summary>PKGBUILDs &amp; release workflow (not on AUR yet)</summary>
 
-Once a `v*` release is tagged, `.github/workflows/release.yml` builds and attaches an `x86_64` binary + `sha256` to the GitHub release, and both PKGBUILDs in `packaging/` work directly:
+`packaging/` holds three PKGBUILDs, each usable with `makepkg -si` from its folder:
 
-```bash
-cd packaging/pacpad && makepkg -si        # build from tagged source
-cd packaging/pacpad-bin && makepkg -si    # repackage GitHub release binary
-```
+- `pacpad` builds a tagged release from source.
+- `pacpad-bin` repackages the release's prebuilt binary.
+- `pacpad-git` builds the latest `main`, with a version generated from `git describe`.
+
+Pushing a `v*` tag runs `.github/workflows/release.yml`, which runs the tests, builds with `scripts/build.sh`, and attaches the tarball and its `sha256` to a GitHub release. After a release, bump `pkgver` in `pacpad` and `pacpad-bin`, run `updpkgsums`, then `makepkg --printsrcinfo > .SRCINFO`.
 
 Every push runs `.github/workflows/ci.yml` (`fmt`, `clippy`, tests on Rust 1.88 and stable).
 
