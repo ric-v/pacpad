@@ -30,6 +30,10 @@ pub struct Config {
     /// following the current Omarchy theme. On by default. Ignored
     /// elsewhere.
     pub omarchy_theme: Option<bool>,
+    /// On Omarchy, `false` hides Omarchy's own web apps and TUIs from
+    /// the Apps tab, leaving only pacpad's. On by default. Ignored
+    /// elsewhere.
+    pub omarchy_apps: Option<bool>,
     /// A built-in palette: `"washi"` (default), `"arcade"` or
     /// `"mono"`. Wins over the Omarchy theme; `NO_COLOR` wins over
     /// both.
@@ -139,10 +143,15 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("pacpad-cfg-omarchy-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("config.toml");
-        std::fs::write(&path, "omarchy_update = false\nomarchy_theme = false\n").unwrap();
+        std::fs::write(
+            &path,
+            "omarchy_update = false\nomarchy_theme = false\nomarchy_apps = false\n",
+        )
+        .unwrap();
         let cfg = Config::load_from(&path);
         assert_eq!(cfg.omarchy_update, Some(false));
         assert_eq!(cfg.omarchy_theme, Some(false));
+        assert_eq!(cfg.omarchy_apps, Some(false));
         std::fs::remove_dir_all(&dir).ok();
     }
 }

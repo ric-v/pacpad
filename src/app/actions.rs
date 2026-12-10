@@ -10,6 +10,7 @@ use super::state::{
     AppForm, AppState, AppsAction, Modal, SortKey, Tab, TextField, TuiForm, WebappForm,
 };
 use crate::launcher::entry::Kind as LauncherKind;
+use crate::launcher::entry::Source as LauncherSource;
 use crate::txn;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -186,6 +187,14 @@ pub fn apply(state: &mut AppState, action: Action) {
         Action::RequestAddTui => state.apps.form = Some(AppForm::Tui(TuiForm::empty())),
         Action::RequestEditApp => {
             if let Some(entry) = state.apps.selected_entry() {
+                if entry.source == LauncherSource::Omarchy {
+                    let message = format!(
+                        "{} is Omarchy's launcher: remove it with d and add your own with a or t",
+                        entry.name
+                    );
+                    state.set_last_result(message);
+                    return;
+                }
                 state.apps.form = Some(match entry.kind {
                     LauncherKind::Webapp => AppForm::Webapp(WebappForm::from_entry(entry)),
                     LauncherKind::Tui => AppForm::Tui(TuiForm::from_entry(entry)),
@@ -195,6 +204,9 @@ pub fn apply(state: &mut AppState, action: Action) {
         Action::RequestRemoveApp => {
             if let Some(entry) = state.apps.selected_entry() {
                 state.apps_action = Some(match entry.kind {
+                    _ if entry.source == LauncherSource::Omarchy => {
+                        AppsAction::RemoveOmarchy(entry.kind, entry.path.clone())
+                    }
                     LauncherKind::Webapp => AppsAction::RemoveWebapp(entry.path.clone()),
                     LauncherKind::Tui => AppsAction::RemoveTui(entry.path.clone()),
                 });
@@ -1204,6 +1216,7 @@ pub(crate) mod tests {
                     .to_string(),
             ),
             created: None,
+            source: Default::default(),
         }
     }
 
@@ -1259,6 +1272,26 @@ pub(crate) mod tests {
         s.apps.selected = 1;
         apply(&mut s, Action::RequestRemoveApp);
         assert!(matches!(s.apps_action, Some(AppsAction::RemoveTui(_))));
+    }
+
+    #[test]
+    fn omarchy_launchers_are_removed_by_omarchy_and_never_edited() {
+        let mut s = state_with_apps();
+        let mut hey = managed_entry("HEY", LauncherKind::Webapp);
+        hey.source = LauncherSource::Omarchy;
+        hey.path = std::path::PathBuf::from("/tmp/HEY.desktop");
+        s.apps.webapps.push(hey);
+        s.apps.selected = 1; // HEY, after pacpad's Excalidraw
+
+        apply(&mut s, Action::RequestEditApp);
+        assert!(s.apps.form.is_none(), "no edit form for Omarchy's launcher");
+        assert!(s.last_result.as_deref().unwrap().contains("Omarchy"));
+
+        apply(&mut s, Action::RequestRemoveApp);
+        assert!(matches!(
+            &s.apps_action,
+            Some(AppsAction::RemoveOmarchy(LauncherKind::Webapp, p)) if p.ends_with("HEY.desktop")
+        ));
     }
 
     #[test]
