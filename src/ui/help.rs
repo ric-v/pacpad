@@ -57,6 +57,7 @@ const SECTIONS: &[Section] = &[
             ("space", "select"),
             ("enter", "update selected (partial upgrade, risky)"),
             ("u", "update system"),
+            ("P", "upgrade pacpad"),
             ("r", "re-check repos"),
         ],
     },

@@ -213,6 +213,7 @@ fn map_updates_key(key: KeyEvent) -> Option<Action> {
         KeyCode::Char(' ') => Some(Action::ToggleSelectCurrent),
         KeyCode::Char('u') => Some(Action::RequestUpdateSystem),
         KeyCode::Char('r') => Some(Action::RefreshUpdates),
+        KeyCode::Char('P') => Some(Action::RequestSelfUpdate),
         KeyCode::Enter => Some(Action::RequestUpgradeSelected),
         KeyCode::Char('o') => Some(Action::RequestOpenUrl),
         _ => None,
@@ -381,6 +382,10 @@ mod tests {
         assert_eq!(
             map_key(&s, key(KeyCode::Char('r'))),
             Some(Action::RefreshUpdates)
+        );
+        assert_eq!(
+            map_key(&s, key_mod(KeyCode::Char('P'), KeyModifiers::SHIFT)),
+            Some(Action::RequestSelfUpdate)
         );
         assert_eq!(
             map_key(&s, key(KeyCode::Enter)),

@@ -52,6 +52,8 @@ pub enum Action {
     RequestUpgradeSelected,
     /// Updates tab: re-run the background repo sync check.
     RefreshUpdates,
+    /// Updates tab: upgrade pacpad itself to the latest GitHub release.
+    RequestSelfUpdate,
     /// These two skip the confirm modal (non-destructive) and go
     /// straight to `state.execute`.
     RequestListFiles,
@@ -160,6 +162,7 @@ pub fn apply(state: &mut AppState, action: Action) {
                 state.updates_refresh = true;
             }
         }
+        Action::RequestSelfUpdate => request_self_update(state),
 
         Action::RequestListFiles => {
             if let Some(entry) = state.current_entry() {
@@ -399,8 +402,36 @@ fn request_remove_orphans(state: &mut AppState) {
     open_modal_for(state, txn::Action::RemoveOrphans { packages });
 }
 
+fn request_self_update(state: &mut AppState) {
+    let Some(version) = state.updates.self_update.clone() else {
+        state.set_last_result("pacpad is already up to date".to_string());
+        return;
+    };
+    let installed = |name: &str| {
+        state
+            .entries
+            .iter()
+            .any(|e| e.name == name && e.is_installed())
+    };
+    let mode = if installed("pacpad-bin") {
+        txn::SelfUpdateMode::Bin
+    } else if installed("pacpad") {
+        txn::SelfUpdateMode::Source
+    } else if installed("pacpad-git") {
+        txn::SelfUpdateMode::Git
+    } else {
+        txn::SelfUpdateMode::Local
+    };
+    open_modal_for(state, txn::Action::SelfUpdate { version, mode });
+}
+
 fn open_modal_for(state: &mut AppState, action: txn::Action) {
-    if action.packages().is_empty() && !matches!(action, txn::Action::UpdateSystem) {
+    if action.packages().is_empty()
+        && !matches!(
+            action,
+            txn::Action::UpdateSystem | txn::Action::SelfUpdate { .. }
+        )
+    {
         return;
     }
 
@@ -1465,7 +1496,10 @@ pub(crate) mod tests {
             .unwrap()
             .version = "16.0.0-1".to_string();
 
-        s.apply_sync_reply(crate::alpm::check::SyncReply { result: Ok(syncs) });
+        s.apply_sync_reply(crate::alpm::check::SyncReply {
+            result: Ok(syncs),
+            self_update: None,
+        });
         assert_eq!(s.updates.status, UpdateCheckStatus::Fresh);
         assert_eq!(s.updates.visible.len(), 1);
         assert_eq!(s.entries[s.updates.visible[0]].name, "ripgrep");
@@ -1477,9 +1511,38 @@ pub(crate) mod tests {
         let before = s.entries.len();
         s.apply_sync_reply(crate::alpm::check::SyncReply {
             result: Err("offline".to_string()),
+            self_update: Some("9.9.9".to_string()),
         });
         assert_eq!(s.updates.status, UpdateCheckStatus::Failed);
         assert_eq!(s.entries.len(), before);
+        assert_eq!(s.updates.self_update.as_deref(), Some("9.9.9"));
+        assert_eq!(s.total_update_count(), 1);
+    }
+
+    #[test]
+    fn request_self_update_opens_modal_when_newer_release_exists() {
+        let mut s = state();
+        s.tab = Tab::Updates;
+        apply(&mut s, Action::RequestSelfUpdate);
+        assert!(s.modal.is_none());
+        assert_eq!(
+            s.last_result.as_deref(),
+            Some("pacpad is already up to date")
+        );
+
+        s.updates.self_update = Some("0.9.0".to_string());
+        apply(&mut s, Action::RequestSelfUpdate);
+        let modal = s.modal.as_ref().expect("self-update modal should open");
+        assert!(modal.command.display.contains("install.sh"));
+        assert!(modal.command.display.contains("--local --version v0.9.0"));
+
+        // When pacpad-bin is installed, uses bin mode (no --local).
+        s.modal = None;
+        s.entries.push(protected_entry("pacpad-bin"));
+        apply(&mut s, Action::RequestSelfUpdate);
+        let modal = s.modal.as_ref().unwrap();
+        assert!(modal.command.display.contains("--version v0.9.0"));
+        assert!(!modal.command.display.contains("--local"));
     }
 
     #[test]

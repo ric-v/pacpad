@@ -215,6 +215,7 @@ fn title_for(modal: &Modal) -> &'static str {
         Action::Upgrade { .. } => "Update Selected",
         Action::ListFiles { .. } => "List Files",
         Action::OpenUrl { .. } => "Open URL",
+        Action::SelfUpdate { .. } => "Upgrade pacpad",
     }
 }
 

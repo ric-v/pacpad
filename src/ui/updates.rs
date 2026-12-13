@@ -49,6 +49,14 @@ pub fn render_subheader(frame: &mut Frame, area: Rect, state: &AppState) {
             Style::default().fg(theme::fg_dim()),
         ));
     }
+    if let Some(ver) = &state.updates.self_update {
+        spans.push(Span::styled(
+            format!("  ·  pacpad v{ver} (P)"),
+            Style::default()
+                .fg(theme::yellow())
+                .add_modifier(Modifier::BOLD),
+        ));
+    }
     let (note, note_color) = match state.updates.status {
         UpdateCheckStatus::Checking => (
             format!("{} checking repos", super::glyphs::loader(state.tick, 5)),
@@ -77,7 +85,28 @@ pub fn render_body(frame: &mut Frame, area: Rect, state: &AppState) {
         Layout::horizontal([Constraint::Min(10), Constraint::Length(detail_width)]).split(area);
 
     if state.updates.visible.is_empty() {
-        let lines = if state.updates.status == UpdateCheckStatus::Checking {
+        let lines = if let Some(ver) = &state.updates.self_update {
+            vec![
+                Line::default(),
+                Line::styled(
+                    super::glyphs::chomper(super::glyphs::mouth_open(state.tick, 6)),
+                    Style::default()
+                        .fg(theme::yellow())
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Line::default(),
+                Line::styled(
+                    format!("pacpad v{} → v{ver} available", env!("CARGO_PKG_VERSION")),
+                    Style::default()
+                        .fg(theme::yellow())
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Line::styled(
+                    "press P to upgrade pacpad  ·  system packages are up to date",
+                    Style::default().fg(theme::fg_dim()),
+                ),
+            ]
+        } else if state.updates.status == UpdateCheckStatus::Checking {
             vec![
                 Line::default(),
                 Line::styled(
@@ -125,6 +154,25 @@ pub fn render_body(frame: &mut Frame, area: Rect, state: &AppState) {
             Paragraph::new(lines).alignment(ratatui::layout::Alignment::Center),
             cols[0],
         );
+    } else if let Some(ver) = &state.updates.self_update {
+        let rows = Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).split(cols[0]);
+        let banner = Line::from(vec![
+            Span::styled(
+                format!(" {} ", super::glyphs::chomper(true)),
+                Style::default()
+                    .fg(theme::yellow())
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                format!("pacpad v{} → v{ver} available", env!("CARGO_PKG_VERSION")),
+                Style::default()
+                    .fg(theme::yellow())
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled("  ·  press P to upgrade", Style::default().fg(theme::fg_dim())),
+        ]);
+        frame.render_widget(Paragraph::new(banner), rows[0]);
+        render_table(frame, rows[1], state);
     } else {
         render_table(frame, cols[0], state);
     }

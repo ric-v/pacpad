@@ -45,6 +45,16 @@ impl PlannedCommand {
     }
 }
 
+/// How pacpad itself is installed, so self-update preserves the user's
+/// install method when invoking `scripts/install.sh`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SelfUpdateMode {
+    Bin,
+    Source,
+    Git,
+    Local,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     Install {
@@ -85,6 +95,11 @@ pub enum Action {
     OpenUrl {
         url: String,
     },
+    /// Upgrades pacpad itself via its official GitHub `install.sh`.
+    SelfUpdate {
+        version: String,
+        mode: SelfUpdateMode,
+    },
 }
 
 impl Action {
@@ -100,7 +115,10 @@ impl Action {
             | Action::MarkExplicit { packages }
             | Action::MarkDependency { packages }
             | Action::Upgrade { packages } => packages,
-            Action::UpdateSystem | Action::ListFiles { .. } | Action::OpenUrl { .. } => &[],
+            Action::UpdateSystem
+            | Action::ListFiles { .. }
+            | Action::OpenUrl { .. }
+            | Action::SelfUpdate { .. } => &[],
         }
     }
 
@@ -154,6 +172,18 @@ pub fn plan(action: &Action, aur_helper: Option<&str>) -> PlannedCommand {
             PlannedCommand::new("pacman", vec!["-Ql".to_string(), package.clone()])
         }
         Action::OpenUrl { url } => PlannedCommand::new("xdg-open", vec![url.clone()]),
+        Action::SelfUpdate { version, mode } => {
+            let flags = match mode {
+                SelfUpdateMode::Bin => format!("--version v{version}"),
+                SelfUpdateMode::Source => format!("--source --version v{version}"),
+                SelfUpdateMode::Git => "--git".to_string(),
+                SelfUpdateMode::Local => format!("--local --version v{version}"),
+            };
+            let script = format!(
+                "curl -fsSL https://raw.githubusercontent.com/ric-v/pacpad/main/scripts/install.sh | bash -s -- {flags}"
+            );
+            PlannedCommand::new("bash", vec!["-c".to_string(), script])
+        }
     }
 }
 
@@ -174,7 +204,7 @@ pub fn plan_distro_update(program: &str) -> PlannedCommand {
 /// overlay should cover. Listing a package's files and opening a URL
 /// are not: their output is the point, so they open on the terminal.
 pub fn wants_overlay(cmd: &PlannedCommand) -> bool {
-    if cmd.program == "xdg-open" {
+    if cmd.program == "xdg-open" || cmd.program == "bash" {
         return false;
     }
     !cmd.args.iter().any(|a| a == "-Ql")
@@ -203,6 +233,14 @@ pub fn overlay_label(cmd: &PlannedCommand) -> String {
         ),
         k => format!("{verb} {k} packages"),
     };
+    if cmd.program == "bash"
+        && cmd
+            .args
+            .iter()
+            .any(|a| a.contains("pacpad/main/scripts/install.sh"))
+    {
+        return "Upgrading pacpad".to_string();
+    }
     let distro_updater = cmd.program.ends_with(crate::omarchy::UPDATE_COMMAND);
     if distro_updater || cmd.args.is_empty() || flag.starts_with("-Syu") || flag == "-Su" {
         return "Updating the system".to_string();
@@ -500,5 +538,38 @@ mod tests {
         }
         .is_destructive_removal());
         assert!(!Action::UpdateSystem.is_destructive_removal());
+    }
+
+    #[test]
+    fn self_update_plans_install_script_for_each_mode() {
+        let bin = plan(
+            &Action::SelfUpdate {
+                version: "0.3.0".into(),
+                mode: SelfUpdateMode::Bin,
+            },
+            None,
+        );
+        assert_eq!(bin.program, "bash");
+        assert!(bin.display.contains("--version v0.3.0"));
+        assert!(!wants_overlay(&bin));
+        assert_eq!(overlay_label(&bin), "Upgrading pacpad");
+
+        let src = plan(
+            &Action::SelfUpdate {
+                version: "0.3.0".into(),
+                mode: SelfUpdateMode::Source,
+            },
+            None,
+        );
+        assert!(src.display.contains("--source --version v0.3.0"));
+
+        let git = plan(
+            &Action::SelfUpdate {
+                version: "0.3.0".into(),
+                mode: SelfUpdateMode::Git,
+            },
+            None,
+        );
+        assert!(git.display.contains(" --git"));
     }
 }

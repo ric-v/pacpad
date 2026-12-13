@@ -326,7 +326,7 @@ fn render_tabs(frame: &mut Frame, area: Rect, state: &AppState) {
             ));
         }
         if tab == Tab::Updates {
-            let count = state.updates.visible.len();
+            let count = state.total_update_count();
             if count > 0 {
                 spans.push(Span::styled(
                     format!(" {count} "),
@@ -437,16 +437,31 @@ fn render_footer(frame: &mut Frame, area: Rect, state: &AppState) {
             ("tab", theme::fg_faint(), "switch"),
             ("q", theme::fg_faint(), "quit"),
         ],
-        Tab::Updates => &[
-            ("↑↓/jk", theme::fg_faint(), "nav"),
-            ("space", theme::fg_faint(), "select"),
-            ("u", theme::green(), "update all"),
-            ("enter", theme::amber(), "update selected"),
-            ("r", theme::accent(), "refresh"),
-            ("o", theme::fg_faint(), "url"),
-            ("tab", theme::fg_faint(), "switch"),
-            ("q", theme::fg_faint(), "quit"),
-        ],
+        Tab::Updates => {
+            if state.updates.self_update.is_some() {
+                &[
+                    ("↑↓/jk", theme::fg_faint(), "nav"),
+                    ("space", theme::fg_faint(), "select"),
+                    ("u", theme::green(), "update all"),
+                    ("enter", theme::amber(), "update selected"),
+                    ("P", theme::yellow(), "upgrade pacpad"),
+                    ("r", theme::accent(), "refresh"),
+                    ("o", theme::fg_faint(), "url"),
+                    ("q", theme::fg_faint(), "quit"),
+                ]
+            } else {
+                &[
+                    ("↑↓/jk", theme::fg_faint(), "nav"),
+                    ("space", theme::fg_faint(), "select"),
+                    ("u", theme::green(), "update all"),
+                    ("enter", theme::amber(), "update selected"),
+                    ("r", theme::accent(), "refresh"),
+                    ("o", theme::fg_faint(), "url"),
+                    ("tab", theme::fg_faint(), "switch"),
+                    ("q", theme::fg_faint(), "quit"),
+                ]
+            }
+        }
     };
 
     let mut spans = Vec::new();
@@ -782,6 +797,27 @@ mod tests {
         terminal.draw(|f| render(f, &s)).unwrap();
         let text = buffer_text(&terminal);
         assert!(text.contains("offline · local sync dbs"), "{text}");
+    }
+
+    #[test]
+    fn self_update_lights_up_badge_and_shows_upgrade_banner() {
+        use ratatui::backend::TestBackend;
+        use ratatui::Terminal;
+
+        let mut s = state();
+        s.tab = Tab::Installed;
+        s.updates.self_update = Some("9.9.9".to_string());
+        let mut terminal = Terminal::new(TestBackend::new(120, 24)).unwrap();
+        terminal.draw(|f| render(f, &s)).unwrap();
+        let text = buffer_text(&terminal);
+        let tab_row = text.lines().nth(1).unwrap();
+        assert!(tab_row.contains("4 Updates  1 "), "{tab_row}");
+
+        s.tab = Tab::Updates;
+        terminal.draw(|f| render(f, &s)).unwrap();
+        let text = buffer_text(&terminal);
+        assert!(text.contains("v9.9.9 available"), "{text}");
+        assert!(text.contains("press P to upgrade pacpad"), "{text}");
     }
 
     #[test]

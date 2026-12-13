@@ -201,6 +201,8 @@ pub struct UpdatesState {
     pub selected: usize,
     pub checked: HashSet<String>,
     pub status: UpdateCheckStatus,
+    /// Newer pacpad version on GitHub Releases (e.g. `"0.2.2"`), if any.
+    pub self_update: Option<String>,
 }
 
 /// A confirm modal awaiting the user's Enter/Esc -- built by
@@ -374,6 +376,7 @@ impl AppState {
                 selected: 0,
                 checked: HashSet::new(),
                 status: UpdateCheckStatus::LocalOnly,
+                self_update: None,
             },
             modal: None,
             apps: AppsState::default(),
@@ -455,6 +458,7 @@ impl AppState {
     /// every UI selection and filter while updating the Updates tab
     /// (and badge) with newly discovered upgrades.
     pub fn apply_sync_reply(&mut self, reply: crate::alpm::check::SyncReply) {
+        self.updates.self_update = reply.self_update;
         match reply.result {
             Ok(syncs) => {
                 let locals: Vec<_> = self
@@ -476,6 +480,12 @@ impl AppState {
                 self.updates.status = UpdateCheckStatus::Failed;
             }
         }
+    }
+
+    /// Total pending updates shown on the Updates tab badge: repo
+    /// package updates plus a newer pacpad release if available.
+    pub fn total_update_count(&self) -> usize {
+        self.updates.visible.len() + usize::from(self.updates.self_update.is_some())
     }
 
     /// The package names an action should target: the multi-selected
