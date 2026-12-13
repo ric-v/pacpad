@@ -325,6 +325,30 @@ fn render_tabs(frame: &mut Frame, area: Rect, state: &AppState) {
                 Style::default().fg(theme::fg_dim()),
             ));
         }
+        if tab == Tab::Updates {
+            let count = state.updates.visible.len();
+            if count > 0 {
+                spans.push(Span::styled(
+                    format!(" {count} "),
+                    Style::default()
+                        .bg(theme::amber())
+                        .fg(theme::bg())
+                        .add_modifier(Modifier::BOLD),
+                ));
+                spans.push(Span::raw(" "));
+            } else if state.updates.status == crate::app::state::UpdateCheckStatus::Checking {
+                let dots = if glyphs::motion() {
+                    match (state.tick / 3) % 3 {
+                        0 => ".  ",
+                        1 => ".. ",
+                        _ => "...",
+                    }
+                } else {
+                    "..."
+                };
+                spans.push(Span::styled(dots, Style::default().fg(theme::fg_faint())));
+            }
+        }
     }
     let cols = Layout::horizontal([
         Constraint::Min(0),
@@ -418,6 +442,7 @@ fn render_footer(frame: &mut Frame, area: Rect, state: &AppState) {
             ("space", theme::fg_faint(), "select"),
             ("u", theme::green(), "update all"),
             ("enter", theme::amber(), "update selected"),
+            ("r", theme::accent(), "refresh"),
             ("o", theme::fg_faint(), "url"),
             ("tab", theme::fg_faint(), "switch"),
             ("q", theme::fg_faint(), "quit"),
@@ -703,6 +728,60 @@ mod tests {
         let text = buffer_text(&terminal);
         assert!(text.contains("0 updates available"));
         assert!(text.contains("Everything is up to date"));
+    }
+
+    #[test]
+    fn updates_tab_shows_amber_badge_even_when_viewing_another_tab() {
+        use ratatui::backend::TestBackend;
+        use ratatui::Terminal;
+
+        let mut s = crate::app::actions::tests::updates_state();
+        s.tab = Tab::Installed; // NOT on Updates tab
+        let mut terminal = Terminal::new(TestBackend::new(120, 24)).unwrap();
+        terminal.draw(|f| render(f, &s)).unwrap();
+        let text = buffer_text(&terminal);
+
+        // Tab bar is row 1 (inside top border at row 0).
+        let tab_row = text.lines().nth(1).unwrap();
+        assert!(
+            tab_row.contains("4 Updates  3 "),
+            "expected badge on Updates tab while on Installed tab:\n{tab_row}"
+        );
+
+        // Verify the badge cell uses amber background.
+        let byte_idx = tab_row.find("4 Updates  3 ").unwrap();
+        let badge_col = tab_row[..byte_idx].chars().count() as u16 + "4 Updates  ".len() as u16;
+        let cell = terminal.backend().buffer().cell((badge_col, 1)).unwrap();
+        assert_eq!(cell.symbol(), "3");
+        assert_eq!(cell.bg, theme::amber());
+        assert_eq!(cell.fg, theme::bg());
+    }
+
+    #[test]
+    fn updates_tab_shows_checking_state_and_synced_or_offline_notes() {
+        use crate::app::state::UpdateCheckStatus;
+        use ratatui::backend::TestBackend;
+        use ratatui::Terminal;
+
+        let mut s = state();
+        s.tab = Tab::Updates;
+        s.updates.status = UpdateCheckStatus::Checking;
+        let mut terminal = Terminal::new(TestBackend::new(120, 24)).unwrap();
+        terminal.draw(|f| render(f, &s)).unwrap();
+        let text = buffer_text(&terminal);
+        assert!(text.contains("Checking for updates..."), "{text}");
+        assert!(text.contains("checking repos"), "{text}");
+
+        s.updates.status = UpdateCheckStatus::Fresh;
+        terminal.draw(|f| render(f, &s)).unwrap();
+        let text = buffer_text(&terminal);
+        assert!(text.contains("synced from repos"), "{text}");
+        assert!(text.contains("Everything is up to date"), "{text}");
+
+        s.updates.status = UpdateCheckStatus::Failed;
+        terminal.draw(|f| render(f, &s)).unwrap();
+        let text = buffer_text(&terminal);
+        assert!(text.contains("offline · local sync dbs"), "{text}");
     }
 
     #[test]

@@ -5,7 +5,7 @@
 # `makepkg --printsrcinfo > .SRCINFO`.
 
 pkgname=pacpad
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
 pkgdesc='A terminal app manager for Arch: browse, search and manage packages, web apps and TUI launchers'
 arch=('x86_64' 'aarch64')
@@ -13,7 +13,8 @@ url='https://github.com/ric-v/pacpad'
 license=('Apache-2.0')
 depends=('gcc-libs' 'glibc' 'pacman')
 makedepends=('cargo')
-optdepends=('yay: install and update AUR packages'
+optdepends=('fakeroot: automatic background update checks on startup'
+            'yay: install and update AUR packages'
             'paru: install and update AUR packages')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 # The v0.1.0 tag doesn't exist yet; run `updpkgsums` once it does.

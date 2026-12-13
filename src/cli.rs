@@ -47,6 +47,11 @@ pub struct Cli {
     #[arg(long, global = true)]
     pub no_aur: bool,
 
+    /// Don't sync repo databases in the background on startup (also
+    /// `check_updates = false` in config.toml).
+    #[arg(long, global = true)]
+    pub no_check: bool,
+
     /// Freeze every animation and skip the startup splash (also
     /// `animations = false` in config.toml).
     #[arg(long, global = true)]
@@ -166,6 +171,7 @@ pub fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             TuiFlags {
                 dry_run: cli.dry_run,
                 no_aur: cli.no_aur,
+                no_check: cli.no_check,
                 no_anim: cli.no_anim,
                 no_overlay: cli.no_overlay,
             },
@@ -282,6 +288,7 @@ fn run_info(pacman_conf: &Path, package: &str) -> anyhow::Result<()> {
 struct TuiFlags {
     dry_run: bool,
     no_aur: bool,
+    no_check: bool,
     no_anim: bool,
     no_overlay: bool,
 }
@@ -344,6 +351,7 @@ fn run_tui(pacman_conf: &Path, flags: TuiFlags) -> anyhow::Result<()> {
     let TuiFlags {
         dry_run,
         no_aur,
+        no_check,
         no_anim,
         no_overlay,
     } = flags;
@@ -400,6 +408,20 @@ fn run_tui(pacman_conf: &Path, flags: TuiFlags) -> anyhow::Result<()> {
         state.search.aur_status = app::state::AurStatus::Idle;
     }
 
+    // Background repo sync into a private cache db so the Updates tab
+    // (and its badge) discovers upgrades on startup without root or
+    // touching `/var/lib/pacman/sync/`.
+    let sync_worker = (!no_check && launcher_config.check_updates != Some(false)).then(|| {
+        crate::alpm::check::SyncWorker::spawn(
+            pacman_conf.to_path_buf(),
+            cfg.repos.clone(),
+            cache_dir().join("sync-db"),
+        )
+    });
+    if sync_worker.is_some() {
+        state.updates.status = app::state::UpdateCheckStatus::Checking;
+    }
+
     let mut guard = TerminalGuard::enter()?;
 
     // The embedded pty for whatever package transaction is currently
@@ -423,8 +445,21 @@ fn run_tui(pacman_conf: &Path, flags: TuiFlags) -> anyhow::Result<()> {
             session.update(now);
             state.running = Some(session.snapshot());
             if session.should_auto_close(now) {
-                finish_pty(&mut pty, &mut state, &cfg, &cache_path)?;
+                finish_pty(&mut pty, &mut state, &cfg, &cache_path, sync_worker.is_some())?;
             }
+        }
+
+        if let Some(worker) = &sync_worker {
+            while let Some(reply) = worker.try_recv() {
+                state.apply_sync_reply(reply);
+            }
+            if state.updates_refresh {
+                state.updates_refresh = false;
+                worker.refresh();
+            }
+        } else if state.updates_refresh {
+            state.updates_refresh = false;
+            state.updates.status = app::state::UpdateCheckStatus::LocalOnly;
         }
 
         if let Some(worker) = &aur_worker {
@@ -452,7 +487,7 @@ fn run_tui(pacman_conf: &Path, flags: TuiFlags) -> anyhow::Result<()> {
                         // session keeps for its own overlay, scrollback
                         // and prompt cards (see `PtySession::handle_key`).
                         if session.handle_key(&key) == crate::txn::KeyOutcome::Close {
-                            finish_pty(&mut pty, &mut state, &cfg, &cache_path)?;
+                            finish_pty(&mut pty, &mut state, &cfg, &cache_path, sync_worker.is_some())?;
                         } else {
                             state.running = Some(session.snapshot());
                         }
@@ -528,6 +563,7 @@ fn finish_pty(
     state: &mut AppState,
     cfg: &PacmanConfig,
     cache_path: &Path,
+    has_sync_worker: bool,
 ) -> anyhow::Result<()> {
     let view = state.running.as_ref();
     let success = view.and_then(|v| v.finished);
@@ -549,6 +585,10 @@ fn finish_pty(
     // nothing extra -- it just reuses the warm cache.
     let index = alpm::load_cached(cfg, cache_path)?;
     state.reload(index);
+    if has_sync_worker {
+        state.updates.status = app::state::UpdateCheckStatus::Checking;
+        state.updates_refresh = true;
+    }
     Ok(())
 }
 

@@ -7,14 +7,15 @@
 
 pkgname=pacpad-bin
 _pkgname=pacpad
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
 pkgdesc='A terminal app manager for Arch: browse, search and manage packages, web apps and TUI launchers (prebuilt)'
 arch=('x86_64')
 url='https://github.com/ric-v/pacpad'
 license=('Apache-2.0')
 depends=('gcc-libs' 'glibc' 'pacman')
-optdepends=('yay: install and update AUR packages'
+optdepends=('fakeroot: automatic background update checks on startup'
+            'yay: install and update AUR packages'
             'paru: install and update AUR packages')
 provides=("$_pkgname=$pkgver")
 conflicts=("$_pkgname")

@@ -3,9 +3,10 @@
 //! by side, multi-selectable like the Installed tab, plus the shared
 //! detail pane on the right.
 //!
-//! Only as fresh as the sync databases on disk: pacpad never runs
-//! `pacman -Sy` itself, so this matches `pacman -Qu`, not
-//! `checkupdates` (which syncs a private copy first).
+//! On startup, `alpm::check::SyncWorker` runs an unprivileged
+//! `fakeroot -- pacman -Sy` into a private cache database so fresh
+//! updates are discovered automatically without touching
+//! `/var/lib/pacman/sync/`.
 
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
@@ -15,6 +16,7 @@ use ratatui::Frame;
 
 use super::{detail, theme};
 use crate::alpm::index::PackageEntry;
+use crate::app::state::UpdateCheckStatus;
 use crate::app::AppState;
 
 pub fn render_subheader(frame: &mut Frame, area: Rect, state: &AppState) {
@@ -47,15 +49,23 @@ pub fn render_subheader(frame: &mut Frame, area: Rect, state: &AppState) {
             Style::default().fg(theme::fg_dim()),
         ));
     }
-    let note = "from local sync dbs";
+    let (note, note_color) = match state.updates.status {
+        UpdateCheckStatus::Checking => (
+            format!("{} checking repos", super::glyphs::loader(state.tick, 5)),
+            theme::fg_dim(),
+        ),
+        UpdateCheckStatus::Fresh => ("synced from repos".to_string(), theme::fg_faint()),
+        UpdateCheckStatus::LocalOnly => ("from local sync dbs".to_string(), theme::fg_faint()),
+        UpdateCheckStatus::Failed => ("offline · local sync dbs".to_string(), theme::fg_faint()),
+    };
     let cols = Layout::horizontal([
         Constraint::Min(0),
-        Constraint::Length(note.len() as u16 + 2),
+        Constraint::Length(note.chars().count() as u16 + 2),
     ])
     .split(area);
     frame.render_widget(Paragraph::new(Line::from(spans)), cols[0]);
     frame.render_widget(
-        Paragraph::new(Line::styled(note, Style::default().fg(theme::fg_faint())))
+        Paragraph::new(Line::styled(note, Style::default().fg(note_color)))
             .alignment(ratatui::layout::Alignment::Right),
         cols[1],
     );
@@ -67,29 +77,50 @@ pub fn render_body(frame: &mut Frame, area: Rect, state: &AppState) {
         Layout::horizontal([Constraint::Min(10), Constraint::Length(detail_width)]).split(area);
 
     if state.updates.visible.is_empty() {
-        let mouth = super::glyphs::mouth_open(state.tick, 12);
-        let z = if mouth { "z" } else { "z z" };
-        let lines = vec![
-            Line::default(),
-            Line::from(vec![
-                Span::styled(
-                    super::glyphs::chomper(true),
+        let lines = if state.updates.status == UpdateCheckStatus::Checking {
+            vec![
+                Line::default(),
+                Line::styled(
+                    super::glyphs::loader(state.tick, 7),
                     Style::default().fg(theme::yellow()),
                 ),
-                Span::styled(format!(" {z:<3}"), Style::default().fg(theme::fg_faint())),
-            ]),
-            Line::default(),
-            Line::styled(
-                "Everything is up to date",
-                Style::default()
-                    .fg(theme::green())
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Line::styled(
-                "u runs a full system update, which also refreshes the repo databases",
-                Style::default().fg(theme::fg_faint()),
-            ),
-        ];
+                Line::default(),
+                Line::styled(
+                    "Checking for updates...",
+                    Style::default()
+                        .fg(theme::fg())
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Line::styled(
+                    "syncing repo databases in the background",
+                    Style::default().fg(theme::fg_faint()),
+                ),
+            ]
+        } else {
+            let mouth = super::glyphs::mouth_open(state.tick, 12);
+            let z = if mouth { "z" } else { "z z" };
+            vec![
+                Line::default(),
+                Line::from(vec![
+                    Span::styled(
+                        super::glyphs::chomper(true),
+                        Style::default().fg(theme::yellow()),
+                    ),
+                    Span::styled(format!(" {z:<3}"), Style::default().fg(theme::fg_faint())),
+                ]),
+                Line::default(),
+                Line::styled(
+                    "Everything is up to date",
+                    Style::default()
+                        .fg(theme::green())
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Line::styled(
+                    "u runs a full system update  ·  r re-checks repos",
+                    Style::default().fg(theme::fg_faint()),
+                ),
+            ]
+        };
         frame.render_widget(
             Paragraph::new(lines).alignment(ratatui::layout::Alignment::Center),
             cols[0],

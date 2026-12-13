@@ -178,6 +178,20 @@ pub const AUR_DEBOUNCE_TICKS: u64 = 4;
 /// AUR rows shown at most; a broad query matches thousands.
 pub const AUR_MAX_HITS: usize = 50;
 
+/// Where the background repo-sync update check stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum UpdateCheckStatus {
+    /// Not started (`--no-check`, `check_updates = false`, or test states).
+    #[default]
+    LocalOnly,
+    /// Background `pacman -Sy` into the private cache db is in flight.
+    Checking,
+    /// Fresh sync databases were fetched and merged into the index.
+    Fresh,
+    /// Offline, missing `fakeroot`, or sync failed -- showing local sync dbs.
+    Failed,
+}
+
 /// The Updates tab: every installed repo package whose sync version
 /// is newer by `vercmp`, sorted by name. Foreign packages never
 /// appear -- the sync databases know nothing about AUR versions.
@@ -186,6 +200,7 @@ pub struct UpdatesState {
     pub visible: Vec<usize>,
     pub selected: usize,
     pub checked: HashSet<String>,
+    pub status: UpdateCheckStatus,
 }
 
 /// A confirm modal awaiting the user's Enter/Esc -- built by
@@ -248,6 +263,9 @@ pub struct AppState {
     /// `.desktop` file, fetching an icon, or spawning a launched app
     /// are all I/O this module never performs itself.
     pub apps_action: Option<AppsAction>,
+    /// Set by `Action::RefreshUpdates`; drained by the main loop to
+    /// kick the background `SyncWorker`.
+    pub updates_refresh: bool,
     /// The result of the most recently completed handover, shown
     /// briefly in the footer area -- purely informational.
     pub last_result: Option<String>,
@@ -355,11 +373,13 @@ impl AppState {
                 visible: Vec::new(),
                 selected: 0,
                 checked: HashSet::new(),
+                status: UpdateCheckStatus::LocalOnly,
             },
             modal: None,
             apps: AppsState::default(),
             execute: None,
             apps_action: None,
+            updates_refresh: false,
             last_result: None,
             last_result_tick: None,
             should_quit: false,
@@ -428,6 +448,34 @@ impl AppState {
         self.recompute_installed();
         self.recompute_search();
         self.recompute_updates();
+    }
+
+    /// Merges freshly synced repo metadata from the background
+    /// `SyncWorker` into the current local package set, preserving
+    /// every UI selection and filter while updating the Updates tab
+    /// (and badge) with newly discovered upgrades.
+    pub fn apply_sync_reply(&mut self, reply: crate::alpm::check::SyncReply) {
+        match reply.result {
+            Ok(syncs) => {
+                let locals: Vec<_> = self
+                    .entries
+                    .iter()
+                    .filter_map(|e| e.local.clone())
+                    .collect();
+                let index = PackageIndex::build(locals, syncs);
+                let counts = index.counts();
+                self.required_names = index.required_names();
+                self.host_label = build_host_label(&self.distro, &counts);
+                self.entries = index.entries;
+                self.recompute_installed();
+                self.recompute_search();
+                self.recompute_updates();
+                self.updates.status = UpdateCheckStatus::Fresh;
+            }
+            Err(_) => {
+                self.updates.status = UpdateCheckStatus::Failed;
+            }
+        }
     }
 
     /// The package names an action should target: the multi-selected

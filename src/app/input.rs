@@ -212,6 +212,7 @@ fn map_updates_key(key: KeyEvent) -> Option<Action> {
         KeyCode::Down | KeyCode::Char('j') => Some(Action::MoveDown),
         KeyCode::Char(' ') => Some(Action::ToggleSelectCurrent),
         KeyCode::Char('u') => Some(Action::RequestUpdateSystem),
+        KeyCode::Char('r') => Some(Action::RefreshUpdates),
         KeyCode::Enter => Some(Action::RequestUpgradeSelected),
         KeyCode::Char('o') => Some(Action::RequestOpenUrl),
         _ => None,
@@ -376,6 +377,10 @@ mod tests {
         assert_eq!(
             map_key(&s, key(KeyCode::Char('u'))),
             Some(Action::RequestUpdateSystem)
+        );
+        assert_eq!(
+            map_key(&s, key(KeyCode::Char('r'))),
+            Some(Action::RefreshUpdates)
         );
         assert_eq!(
             map_key(&s, key(KeyCode::Enter)),

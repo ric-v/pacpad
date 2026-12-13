@@ -7,7 +7,8 @@
 //! chain.
 
 use super::state::{
-    AppForm, AppState, AppsAction, Modal, SortKey, Tab, TextField, TuiForm, WebappForm,
+    AppForm, AppState, AppsAction, Modal, SortKey, Tab, TextField, TuiForm, UpdateCheckStatus,
+    WebappForm,
 };
 use crate::launcher::entry::Kind as LauncherKind;
 use crate::launcher::entry::Source as LauncherSource;
@@ -49,6 +50,8 @@ pub enum Action {
     /// Updates tab: upgrade the checked packages (or the current row)
     /// via `pacman -S --needed`, through the confirm modal.
     RequestUpgradeSelected,
+    /// Updates tab: re-run the background repo sync check.
+    RefreshUpdates,
     /// These two skip the confirm modal (non-destructive) and go
     /// straight to `state.execute`.
     RequestListFiles,
@@ -150,6 +153,12 @@ pub fn apply(state: &mut AppState, action: Action) {
         Action::RequestRemoveOrphans => request_remove_orphans(state),
         Action::RequestUpgradeSelected => {
             open_modal(state, |targets| txn::Action::Upgrade { packages: targets })
+        }
+        Action::RefreshUpdates => {
+            if state.updates.status != UpdateCheckStatus::Checking {
+                state.updates.status = UpdateCheckStatus::Checking;
+                state.updates_refresh = true;
+            }
         }
 
         Action::RequestListFiles => {
@@ -1441,5 +1450,44 @@ pub(crate) mod tests {
         apply(&mut s, Action::FormCancel);
         assert!(s.apps.form.is_none());
         assert!(s.apps_action.is_none());
+    }
+
+    #[test]
+    fn apply_sync_reply_discovers_updates_and_marks_fresh() {
+        let mut s = state();
+        assert_eq!(s.updates.visible.len(), 0);
+        assert_eq!(s.updates.status, UpdateCheckStatus::LocalOnly);
+
+        let mut syncs: Vec<_> = s.entries.iter().filter_map(|e| e.sync.clone()).collect();
+        syncs
+            .iter_mut()
+            .find(|p| p.name == "ripgrep")
+            .unwrap()
+            .version = "16.0.0-1".to_string();
+
+        s.apply_sync_reply(crate::alpm::check::SyncReply { result: Ok(syncs) });
+        assert_eq!(s.updates.status, UpdateCheckStatus::Fresh);
+        assert_eq!(s.updates.visible.len(), 1);
+        assert_eq!(s.entries[s.updates.visible[0]].name, "ripgrep");
+    }
+
+    #[test]
+    fn apply_sync_reply_error_marks_failed_without_dropping_entries() {
+        let mut s = state();
+        let before = s.entries.len();
+        s.apply_sync_reply(crate::alpm::check::SyncReply {
+            result: Err("offline".to_string()),
+        });
+        assert_eq!(s.updates.status, UpdateCheckStatus::Failed);
+        assert_eq!(s.entries.len(), before);
+    }
+
+    #[test]
+    fn refresh_updates_queues_a_background_sync() {
+        let mut s = state();
+        assert!(!s.updates_refresh);
+        apply(&mut s, Action::RefreshUpdates);
+        assert!(s.updates_refresh);
+        assert_eq!(s.updates.status, UpdateCheckStatus::Checking);
     }
 }

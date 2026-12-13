@@ -22,6 +22,9 @@ pub struct Config {
     /// `false` turns off the Search tab's AUR lookups (same as
     /// `--no-aur`). On by default.
     pub aur_search: Option<bool>,
+    /// `false` turns off the automatic background repo sync on startup
+    /// (same as `--no-check`). On by default.
+    pub check_updates: Option<bool>,
     /// On Omarchy, `false` makes "update system" run the plain
     /// `pacman`/AUR-helper `-Syu` instead of `omarchy-update`. On by
     /// default. Ignored elsewhere.
@@ -116,6 +119,16 @@ mod tests {
         let path = dir.join("config.toml");
         std::fs::write(&path, "aur_search = false\n").unwrap();
         assert_eq!(Config::load_from(&path).aur_search, Some(false));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn parses_check_updates_off() {
+        let dir = std::env::temp_dir().join(format!("pacpad-cfg-check-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        std::fs::write(&path, "check_updates = false\n").unwrap();
+        assert_eq!(Config::load_from(&path).check_updates, Some(false));
         std::fs::remove_dir_all(&dir).ok();
     }
 

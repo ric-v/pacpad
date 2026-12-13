@@ -8,6 +8,7 @@
 //! itself, so a pacman upgrade that bumps its soname or output format
 //! can't break the read path.
 
+pub mod check;
 pub mod conf;
 pub mod desc;
 pub mod index;
