@@ -175,7 +175,8 @@ enum Lane {
     Eaten,
     Pellet,
     Power,
-    Chomper,
+    /// `true` when facing right, `false` when facing left.
+    Chomper(bool),
     Ghost,
 }
 
@@ -205,13 +206,27 @@ fn lane(
             for c in cells.iter_mut().take(pos) {
                 *c = Lane::Eaten;
             }
-            cells[pos] = if failed { Lane::Ghost } else { Lane::Chomper };
+            cells[pos] = if failed {
+                Lane::Ghost
+            } else {
+                Lane::Chomper(true)
+            };
         }
         None => {
             let pos = glyphs::ping_pong(tick, width as u16) as usize;
             let next = glyphs::ping_pong(tick + 1, width as u16) as usize;
-            cells[pos] = Lane::Chomper;
-            let tail = if next > pos || pos == 0 {
+            let right = next > pos || pos == 0;
+            if right {
+                for c in cells.iter_mut().take(pos) {
+                    *c = Lane::Eaten;
+                }
+            } else {
+                for c in cells.iter_mut().skip(pos + 1) {
+                    *c = Lane::Eaten;
+                }
+            }
+            cells[pos] = Lane::Chomper(right);
+            let tail = if right {
                 pos.checked_sub(4)
             } else {
                 Some(pos + 4)
@@ -238,7 +253,7 @@ fn victory_lane(width: usize, ticks: u64) -> Vec<Lane> {
     for c in cells.iter_mut().take(pos) {
         *c = Lane::Eaten;
     }
-    cells[pos] = Lane::Chomper;
+    cells[pos] = Lane::Chomper(true);
     cells
 }
 
@@ -247,12 +262,12 @@ fn lane_spans(cells: &[Lane], tick: u64) -> Line<'static> {
         .iter()
         .map(|c| match c {
             Lane::Eaten => Span::raw(" "),
-            Lane::Pellet => Span::styled(glyphs::pellet(), Style::default().fg(theme::fg_faint())),
+            Lane::Pellet => Span::styled(glyphs::pellet(), Style::default().fg(theme::fg_dim())),
             Lane::Power => {
-                Span::styled(glyphs::power_pellet(), Style::default().fg(theme::fg_dim()))
+                Span::styled(glyphs::power_pellet(), Style::default().fg(theme::amber()))
             }
-            Lane::Chomper => Span::styled(
-                glyphs::chomper(glyphs::mouth_open(tick, 1)),
+            Lane::Chomper(right) => Span::styled(
+                glyphs::chomper_dir(*right, glyphs::mouth_open(tick, 1)),
                 Style::default()
                     .fg(theme::yellow())
                     .add_modifier(Modifier::BOLD),
@@ -694,10 +709,16 @@ mod tests {
     #[test]
     fn lane_eats_everything_behind_the_chomper() {
         let cells = lane(10, Some(0.5), None, 0, false);
-        let pos = cells.iter().position(|c| *c == Lane::Chomper).unwrap();
+        let pos = cells
+            .iter()
+            .position(|c| matches!(c, Lane::Chomper(_)))
+            .unwrap();
         assert!(cells[..pos].iter().all(|c| *c == Lane::Eaten));
         assert!(cells[pos + 1..].iter().all(|c| *c == Lane::Pellet));
-        assert_eq!(lane(10, Some(1.0), None, 0, false)[9], Lane::Chomper);
+        assert_eq!(
+            lane(10, Some(1.0), None, 0, false)[9],
+            Lane::Chomper(true)
+        );
     }
 
     #[test]
@@ -708,21 +729,34 @@ mod tests {
 
     #[test]
     fn lane_without_a_fraction_paces_with_a_ghost_on_its_tail() {
-        let cells = lane(20, None, None, 8, false);
-        assert_eq!(cells.iter().filter(|c| **c == Lane::Chomper).count(), 1);
-        assert_eq!(cells.iter().filter(|c| **c == Lane::Ghost).count(), 1);
+        // Going right at tick 8 on width 20: pos=8, ghost=4, dots eaten behind.
+        let right = lane(20, None, None, 8, false);
+        assert_eq!(right[8], Lane::Chomper(true));
+        assert_eq!(right[4], Lane::Ghost);
+        assert_eq!(right[7], Lane::Eaten);
+        assert_eq!(right[9], Lane::Pellet);
+
+        // Going left at tick 25 on width 20: pos=13, ghost=17, dots eaten behind (to the right).
+        let left = lane(20, None, None, 25, false);
+        assert_eq!(left[13], Lane::Chomper(false));
+        assert_eq!(left[17], Lane::Ghost);
+        assert_eq!(left[14], Lane::Eaten);
+        assert_eq!(left[12], Lane::Pellet);
     }
 
     #[test]
     fn the_victory_lap_clears_a_fresh_row_then_waits_at_the_end() {
         let start = victory_lane(24, 0);
-        assert_eq!(start[0], Lane::Chomper);
+        assert_eq!(start[0], Lane::Chomper(true));
         assert!(start[1..].iter().all(|c| *c == Lane::Pellet));
         let mid = victory_lane(24, 6);
-        let pos = mid.iter().position(|c| *c == Lane::Chomper).unwrap();
+        let pos = mid
+            .iter()
+            .position(|c| matches!(c, Lane::Chomper(_)))
+            .unwrap();
         assert!(pos > 6 && pos < 23, "{pos}");
         let end = victory_lane(24, 40);
-        assert_eq!(end[23], Lane::Chomper);
+        assert_eq!(end[23], Lane::Chomper(true));
         assert!(end[..23].iter().all(|c| *c == Lane::Eaten));
     }
 
@@ -758,7 +792,7 @@ mod tests {
     fn a_failed_run_puts_a_ghost_where_the_chomper_stopped() {
         let cells = lane(10, Some(0.3), None, 0, true);
         assert!(cells.contains(&Lane::Ghost));
-        assert!(!cells.contains(&Lane::Chomper));
+        assert!(!cells.iter().any(|c| matches!(c, Lane::Chomper(_))));
     }
 
     #[test]

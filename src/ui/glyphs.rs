@@ -33,15 +33,26 @@ pub fn motion() -> bool {
     !STILL.load(Ordering::Relaxed)
 }
 
-/// The chomper, mouth open or closed. With reduced motion it always
-/// shows the open mouth, so nothing on screen flickers.
+/// The chomper facing right, mouth open or closed. With reduced
+/// motion it always shows the open mouth, so nothing on screen
+/// flickers.
 pub fn chomper(open: bool) -> &'static str {
+    chomper_dir(true, open)
+}
+
+/// The chomper facing right (`ᗧ`) or left (`ᗤ`) when open, and a
+/// solid circle (`●`) when closed so it chomps in its travel
+/// direction instead of flipping left-right every tick.
+pub fn chomper_dir(right: bool, open: bool) -> &'static str {
     let open = open || !motion();
-    match (ascii(), open) {
-        (false, true) => "ᗧ",
-        (false, false) => "ᗤ",
-        (true, true) => "C",
-        (true, false) => "c",
+    match (ascii(), right, open) {
+        (false, true, true) => "ᗧ",
+        (false, false, true) => "ᗤ",
+        (false, _, false) => "●",
+        (true, true, true) => "C",
+        (true, true, false) => "c",
+        (true, false, true) => ")",
+        (true, false, false) => "o",
     }
 }
 
@@ -153,5 +164,15 @@ mod tests {
         assert!(mouth_open(3, 4));
         assert!(!mouth_open(4, 4));
         assert!(mouth_open(8, 4));
+    }
+
+    #[test]
+    fn chomper_opens_in_travel_direction_and_closes_to_circle() {
+        assert_eq!(chomper(true), "ᗧ");
+        assert_eq!(chomper(false), "●");
+        assert_eq!(chomper_dir(true, true), "ᗧ");
+        assert_eq!(chomper_dir(true, false), "●");
+        assert_eq!(chomper_dir(false, true), "ᗤ");
+        assert_eq!(chomper_dir(false, false), "●");
     }
 }
