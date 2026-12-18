@@ -42,8 +42,8 @@ pub struct Cli {
     #[arg(long, global = true)]
     pub dry_run: bool,
 
-    /// Don't query the AUR from the Search tab (also `aur_search =
-    /// false` in config.toml).
+    /// Don't query the AUR from the Search tab or Updates tab (also
+    /// `aur_search = false` in config.toml).
     #[arg(long, global = true)]
     pub no_aur: bool,
 
@@ -72,10 +72,11 @@ pub enum Command {
         #[arg(long)]
         all: bool,
     },
-    /// List installed packages with a newer version in the repos.
+    /// List installed packages with a newer version in the repos or AUR.
     ///
-    /// One `name old -> new` per line. Exits 0 when there are updates
-    /// and 2 when there are none, for scripts and status bars. Only as
+    /// One `name old -> new` per line (`[aur]` appended for AUR
+    /// updates). Exits 0 when there are updates and 2 when there are
+    /// none, for scripts and status bars. Repo versions are only as
     /// fresh as the last `pacman -Sy`, like `pacman -Qu`.
     Updates {
         /// Print only the number of available updates.
@@ -99,6 +100,19 @@ pub enum Command {
         #[command(subcommand)]
         action: TuiCommand,
     },
+    /// Install or remove pacpad's own icon and desktop entry.
+    Desktop {
+        #[command(subcommand)]
+        action: DesktopCommand,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum DesktopCommand {
+    /// Write the embedded icon and desktop entry into the XDG data dir.
+    Install,
+    /// Remove pacpad's icon and desktop entry from the XDG data dir.
+    Uninstall,
 }
 
 #[derive(clap::Args)]
@@ -160,12 +174,15 @@ pub enum TuiCommand {
 
 pub fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     match cli.command {
-        Some(Command::Updates { count }) => return run_updates(&cli.pacman_conf, count),
+        Some(Command::Updates { count }) => {
+            return run_updates(&cli.pacman_conf, count, cli.no_aur)
+        }
         Some(Command::Info { package }) => run_info(&cli.pacman_conf, &package)?,
         Some(Command::List { filter }) => run_list(&cli.pacman_conf, &filter)?,
         Some(Command::Search { query, all }) => run_search(&cli.pacman_conf, &query, all)?,
         Some(Command::Webapp { action }) => run_webapp_command(action, cli.dry_run)?,
         Some(Command::Tui { action }) => run_tui_command(action, cli.dry_run)?,
+        Some(Command::Desktop { action }) => run_desktop_command(action, cli.dry_run)?,
         None => run_tui(
             &cli.pacman_conf,
             TuiFlags {
@@ -185,20 +202,55 @@ fn load_index(pacman_conf: &Path) -> anyhow::Result<alpm::PackageIndex> {
     alpm::load_cached(&cfg, &cache_dir().join("index.bin"))
 }
 
-fn run_updates(pacman_conf: &Path, count_only: bool) -> anyhow::Result<ExitCode> {
+fn run_updates(pacman_conf: &Path, count_only: bool, no_aur: bool) -> anyhow::Result<ExitCode> {
     let index = load_index(pacman_conf)?;
-    let updates: Vec<_> = index.entries.iter().filter(|e| e.has_update()).collect();
 
-    if count_only {
-        println!("{}", updates.len());
-    } else {
-        for e in &updates {
-            if let (Some(l), Some(s)) = (&e.local, &e.sync) {
-                println!("{} {} -> {}", e.name, l.version, s.version);
+    let mut lines: Vec<(String, String)> = index
+        .entries
+        .iter()
+        .filter(|e| e.has_update())
+        .filter_map(|e| {
+            let (l, s) = (e.local.as_ref()?, e.sync.as_ref()?);
+            Some((e.name.clone(), format!("{} -> {}", l.version, s.version)))
+        })
+        .collect();
+
+    if !no_aur {
+        let installed: Vec<(String, String)> = index
+            .entries
+            .iter()
+            .filter(|e| e.is_foreign())
+            .filter_map(|e| {
+                let l = e.local.as_ref()?;
+                Some((e.name.clone(), l.version.clone()))
+            })
+            .collect();
+        if !installed.is_empty() {
+            let agent = crate::aur::rpc::default_agent();
+            let base = crate::aur::rpc::base_url();
+            match crate::aur::updates::fetch_updates(&agent, &base, &installed) {
+                Ok(found) => {
+                    for u in found {
+                        lines.push((
+                            u.name.clone(),
+                            format!("{} -> {} [aur]", u.installed, u.available),
+                        ));
+                    }
+                }
+                Err(e) => eprintln!("warning: AUR update check failed: {e}"),
             }
         }
     }
-    Ok(if updates.is_empty() {
+    lines.sort_by(|a, b| a.0.cmp(&b.0));
+
+    if count_only {
+        println!("{}", lines.len());
+    } else {
+        for (name, change) in &lines {
+            println!("{name} {change}");
+        }
+    }
+    Ok(if lines.is_empty() {
         ExitCode::from(EXIT_NO_UPDATES)
     } else {
         ExitCode::SUCCESS
@@ -422,6 +474,21 @@ fn run_tui(pacman_conf: &Path, flags: TuiFlags) -> anyhow::Result<()> {
         state.updates.status = app::state::UpdateCheckStatus::Checking;
     }
 
+    // Foreign packages are checked against the AUR's info endpoint on
+    // its own thread too; a slow or unreachable AUR never delays
+    // startup or hides repo updates.
+    let aur_updates_worker = (!no_aur && launcher_config.aur_search != Some(false))
+        .then(crate::aur::worker::AurUpdatesWorker::spawn);
+    if let Some(worker) = &aur_updates_worker {
+        let installed = state.foreign_installed();
+        if installed.is_empty() {
+            state.updates.aur_status = app::state::AurUpdateStatus::Ready;
+        } else {
+            state.updates.aur_status = app::state::AurUpdateStatus::Checking;
+            worker.check(installed);
+        }
+    }
+
     let mut guard = TerminalGuard::enter()?;
 
     // The embedded pty for whatever package transaction is currently
@@ -430,6 +497,7 @@ fn run_tui(pacman_conf: &Path, flags: TuiFlags) -> anyhow::Result<()> {
     // rather than inside `AppState`, which only ever holds the plain
     // `RunningView` snapshot taken from it each iteration.
     let mut pty: Option<crate::txn::PtySession> = None;
+    let mut pty_self_update = false;
 
     // Every animation reads `state.tick`, derived from wall-clock time
     // rather than counted per loop pass: the loop also wakes for every
@@ -445,21 +513,50 @@ fn run_tui(pacman_conf: &Path, flags: TuiFlags) -> anyhow::Result<()> {
             session.update(now);
             state.running = Some(session.snapshot());
             if session.should_auto_close(now) {
-                finish_pty(&mut pty, &mut state, &cfg, &cache_path, sync_worker.is_some())?;
+                finish_pty(
+                    &mut pty,
+                    &mut state,
+                    &cfg,
+                    &cache_path,
+                    sync_worker.is_some(),
+                    aur_updates_worker.is_some(),
+                    pty_self_update,
+                )?;
+                pty_self_update = false;
             }
+        }
+
+        let refresh_updates = state.updates_refresh;
+        if refresh_updates {
+            state.updates_refresh = false;
         }
 
         if let Some(worker) = &sync_worker {
             while let Some(reply) = worker.try_recv() {
                 state.apply_sync_reply(reply);
             }
-            if state.updates_refresh {
-                state.updates_refresh = false;
+            if refresh_updates {
                 worker.refresh();
             }
-        } else if state.updates_refresh {
-            state.updates_refresh = false;
+        } else if refresh_updates {
             state.updates.status = app::state::UpdateCheckStatus::LocalOnly;
+        }
+
+        if let Some(worker) = &aur_updates_worker {
+            while let Some(reply) = worker.try_recv() {
+                state.apply_aur_updates_reply(reply);
+            }
+            if refresh_updates {
+                let installed = state.foreign_installed();
+                if installed.is_empty() {
+                    state.updates.aur_updates.clear();
+                    state.updates.aur_status = app::state::AurUpdateStatus::Ready;
+                    state.recompute_updates();
+                } else {
+                    state.updates.aur_status = app::state::AurUpdateStatus::Checking;
+                    worker.check(installed);
+                }
+            }
         }
 
         if let Some(worker) = &aur_worker {
@@ -487,7 +584,16 @@ fn run_tui(pacman_conf: &Path, flags: TuiFlags) -> anyhow::Result<()> {
                         // session keeps for its own overlay, scrollback
                         // and prompt cards (see `PtySession::handle_key`).
                         if session.handle_key(&key) == crate::txn::KeyOutcome::Close {
-                            finish_pty(&mut pty, &mut state, &cfg, &cache_path, sync_worker.is_some())?;
+                            finish_pty(
+                                &mut pty,
+                                &mut state,
+                                &cfg,
+                                &cache_path,
+                                sync_worker.is_some(),
+                                aur_updates_worker.is_some(),
+                                pty_self_update,
+                            )?;
+                            pty_self_update = false;
                         } else {
                             state.running = Some(session.snapshot());
                         }
@@ -523,6 +629,7 @@ fn run_tui(pacman_conf: &Path, flags: TuiFlags) -> anyhow::Result<()> {
                 let (cols, rows) = crossterm::terminal::size()?;
                 let (content_rows, content_cols) = crate::ui::running_content_dims(cols, rows);
                 let label = crate::txn::overlay_label(&command);
+                pty_self_update = crate::txn::is_self_update(&command);
                 let opts = crate::txn::SpawnOptions {
                     overlay: overlay && crate::txn::wants_overlay(&command),
                     english: overlay_english,
@@ -564,19 +671,27 @@ fn finish_pty(
     cfg: &PacmanConfig,
     cache_path: &Path,
     has_sync_worker: bool,
+    has_aur_updates: bool,
+    self_update: bool,
 ) -> anyhow::Result<()> {
     let view = state.running.as_ref();
     let success = view.and_then(|v| v.finished);
     let label = view.map(|v| v.label.clone()).unwrap_or_default();
     let log = view.and_then(|v| v.log_path.clone());
-    state.set_last_result(match success {
+    let mut message = match success {
         Some(false) => match log {
             Some(path) => format!("failed: {label} -- log at {path}"),
             None => format!("failed: {label}"),
         },
         Some(true) => format!("done: {label}"),
         None => format!("stopped: {label}"),
-    });
+    };
+    if success == Some(true) && self_update {
+        if let Err(e) = refresh_desktop_after_self_update() {
+            message = format!("done: {label} -- desktop entry not refreshed: {e}");
+        }
+    }
+    state.set_last_result(message);
     *pty = None;
     state.running = None;
 
@@ -587,6 +702,8 @@ fn finish_pty(
     state.reload(index);
     if has_sync_worker {
         state.updates.status = app::state::UpdateCheckStatus::Checking;
+    }
+    if has_sync_worker || has_aur_updates {
         state.updates_refresh = true;
     }
     Ok(())
@@ -841,6 +958,78 @@ fn find_by_name<'a>(entries: &'a [ManagedEntry], name: &str) -> Option<&'a Manag
     entries.iter().find(|e| e.name == name)
 }
 
+fn run_desktop_command(action: DesktopCommand, dry_run: bool) -> anyhow::Result<()> {
+    let data_home = crate::xdg::data_home();
+    let icon = crate::desktop::icon_path_in(&data_home);
+    let desktop = crate::desktop::desktop_path_in(&data_home);
+    match action {
+        DesktopCommand::Install => {
+            if dry_run {
+                println!("[dry-run] would install {}", icon.display());
+                println!("[dry-run] would install {}", desktop.display());
+                return Ok(());
+            }
+            crate::desktop::install_in(&data_home)?;
+            println!("installed {}", icon.display());
+            println!("installed {}", desktop.display());
+        }
+        DesktopCommand::Uninstall => {
+            if dry_run {
+                println!("[dry-run] would remove {}", icon.display());
+                println!("[dry-run] would remove {}", desktop.display());
+                return Ok(());
+            }
+            crate::desktop::uninstall_in(&data_home)?;
+            println!("removed {}", icon.display());
+            println!("removed {}", desktop.display());
+        }
+    }
+    Ok(())
+}
+
+/// Chooses which binary should run `desktop install` after a successful
+/// self-update: the freshly installed `pacpad` on `$PATH` first, else
+/// this process's executable -- stripping Linux's `" (deleted)"`
+/// suffix, which the kernel appends after the replaced executable is
+/// unlinked.
+fn desktop_install_binary(
+    on_path: Option<PathBuf>,
+    current_exe: Option<PathBuf>,
+) -> Option<PathBuf> {
+    if let Some(path) = on_path {
+        return Some(path);
+    }
+    current_exe.map(|path| {
+        let lossy = path.to_string_lossy();
+        if let Some(stripped) = lossy.strip_suffix(" (deleted)") {
+            PathBuf::from(stripped)
+        } else {
+            path
+        }
+    })
+}
+
+/// Runs the newly installed binary's `desktop install` so the refreshed
+/// icon/desktop entry come from the new release, not this old process's
+/// embedded copies. Only falls back in-process when that cannot spawn.
+fn refresh_desktop_after_self_update() -> anyhow::Result<()> {
+    let binary =
+        desktop_install_binary(crate::which::which("pacpad"), std::env::current_exe().ok());
+    if let Some(binary) = binary {
+        match OsCommand::new(&binary)
+            .args(["desktop", "install"])
+            .status()
+        {
+            Ok(status) if status.success() => return Ok(()),
+            Ok(status) => {
+                anyhow::bail!("{} desktop install exited with {status}", binary.display());
+            }
+            Err(_) => {}
+        }
+    }
+    crate::desktop::install()
+}
+
 fn print_entries(entries: &[ManagedEntry]) {
     if entries.is_empty() {
         println!("(none)");
@@ -854,4 +1043,33 @@ fn print_entries(entries: &[ManagedEntry]) {
 
 fn cache_dir() -> PathBuf {
     crate::xdg::cache_home().join("pacpad")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn self_update_refresh_prefers_pacpad_on_path() {
+        assert_eq!(
+            desktop_install_binary(
+                Some(PathBuf::from("/usr/bin/pacpad")),
+                Some(PathBuf::from("/old/pacpad")),
+            ),
+            Some(PathBuf::from("/usr/bin/pacpad"))
+        );
+    }
+
+    #[test]
+    fn self_update_refresh_falls_back_to_current_exe_and_strips_deleted_suffix() {
+        assert_eq!(
+            desktop_install_binary(None, Some(PathBuf::from("/usr/bin/pacpad"))),
+            Some(PathBuf::from("/usr/bin/pacpad"))
+        );
+        assert_eq!(
+            desktop_install_binary(None, Some(PathBuf::from("/usr/bin/pacpad (deleted)"))),
+            Some(PathBuf::from("/usr/bin/pacpad"))
+        );
+        assert_eq!(desktop_install_binary(None, None), None);
+    }
 }

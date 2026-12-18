@@ -154,6 +154,62 @@ fn git_package_srcinfo_matches_its_pkgbuild() {
 }
 
 #[test]
+fn app_icon_and_desktop_entry_exist_with_expected_fields() {
+    let svg = read("assets/pacpad.svg");
+    assert!(svg.contains("<svg"));
+    assert!(svg.contains("viewBox=\"0 0 256 256\""), "square viewBox");
+    assert!(!svg.contains("<image"));
+    assert!(!svg.contains("<text"));
+    assert!(!svg.contains("href="));
+
+    let desktop = read("assets/pacpad.desktop");
+    for want in [
+        "Type=Application",
+        "Name=pacpad",
+        "Exec=pacpad",
+        "Terminal=true",
+        "Icon=pacpad",
+        "Categories=System;PackageManager;",
+        "Comment=",
+        "Keywords=",
+    ] {
+        assert!(desktop.contains(want), "desktop entry missing {want:?}");
+    }
+}
+
+#[test]
+fn every_pkgbuild_installs_the_icon_and_desktop_entry() {
+    for p in ALL_PKGBUILDS {
+        let text = read(p);
+        assert!(
+            text.contains(
+                "install -Dm644 assets/pacpad.svg \"$pkgdir/usr/share/icons/hicolor/scalable/apps/pacpad.svg\""
+            ),
+            "{p} should install the icon"
+        );
+        assert!(
+            text.contains(
+                "install -Dm644 assets/pacpad.desktop \"$pkgdir/usr/share/applications/pacpad.desktop\""
+            ),
+            "{p} should install the desktop entry"
+        );
+    }
+
+    // The release tarball that pacpad-bin packages must contain them.
+    let build = read("scripts/build.sh");
+    assert!(build.contains("assets/pacpad.svg"));
+    assert!(build.contains("assets/pacpad.desktop"));
+    assert!(build.contains("\"$dist/$name/assets/\""));
+
+    // Local install copies them into the XDG user data dir; uninstall
+    // removes them.
+    let install = read("scripts/install.sh");
+    assert!(install.contains("icons/hicolor/scalable/apps/pacpad.svg"));
+    assert!(install.contains("applications/pacpad.desktop"));
+    assert!(install.contains("XDG_DATA_HOME"));
+}
+
+#[test]
 fn scripts_are_valid_bash() {
     for p in ["scripts/build.sh", "scripts/install.sh"] {
         let out = Command::new("bash")

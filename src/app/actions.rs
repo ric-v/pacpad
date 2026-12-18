@@ -153,9 +153,7 @@ pub fn apply(state: &mut AppState, action: Action) {
         }),
         Action::RequestUpdateSystem => open_modal(state, |_| txn::Action::UpdateSystem),
         Action::RequestRemoveOrphans => request_remove_orphans(state),
-        Action::RequestUpgradeSelected => {
-            open_modal(state, |targets| txn::Action::Upgrade { packages: targets })
-        }
+        Action::RequestUpgradeSelected => request_upgrade_selected(state),
         Action::RefreshUpdates => {
             if state.updates.status != UpdateCheckStatus::Checking {
                 state.updates.status = UpdateCheckStatus::Checking;
@@ -385,6 +383,22 @@ fn open_modal(state: &mut AppState, build: impl FnOnce(Vec<String>) -> txn::Acti
     open_modal_for(state, action);
 }
 
+/// Upgrades whichever update rows are targeted: repo-only selections
+/// stay on `pacman`, while any selection containing an AUR update goes
+/// through the AUR helper path.
+fn request_upgrade_selected(state: &mut AppState) {
+    let targets = state.action_targets();
+    let has_aur_update = targets
+        .iter()
+        .any(|name| state.updates.aur_updates.iter().any(|u| &u.name == name));
+    let action = if has_aur_update {
+        txn::Action::AurUpgrade { packages: targets }
+    } else {
+        txn::Action::Upgrade { packages: targets }
+    };
+    open_modal_for(state, action);
+}
+
 /// Every orphan on the system, regardless of filter or selection --
 /// refused with a banner rather than an empty modal when there are
 /// none.
@@ -439,12 +453,16 @@ fn open_modal_for(state: &mut AppState, action: txn::Action) {
 
     // A target in no repo -- installed-but-foreign, or an AUR search
     // hit that isn't in the index at all -- can only come from a
-    // helper.
-    let needs_aur = matches!(
-        action,
-        txn::Action::Install { .. } | txn::Action::Reinstall { .. }
-    ) && (target_entries.len() < action.packages().len()
-        || target_entries.iter().any(|e| e.repo().is_none()));
+    // helper. Repo-only upgrades use `sudo pacman`; only selections
+    // marked as AurUpgrade require the helper.
+    let needs_aur = match action {
+        txn::Action::Install { .. } | txn::Action::Reinstall { .. } => {
+            target_entries.len() < action.packages().len()
+                || target_entries.iter().any(|e| e.repo().is_none())
+        }
+        txn::Action::AurUpgrade { .. } => true,
+        _ => false,
+    };
     if needs_aur && state.aur_helper.is_none() {
         state.set_last_result(
             "error: AUR packages need an AUR helper (install yay or paru)".to_string(),
@@ -511,7 +529,7 @@ fn move_selection(state: &mut AppState, delta: i32) {
             state.apps.selected = clamp_move(state.apps.selected, delta, len);
         }
         Tab::Updates => {
-            let len = state.updates.visible.len();
+            let len = state.updates_len();
             state.updates.selected = clamp_move(state.updates.selected, delta, len);
         }
     }
@@ -1552,5 +1570,105 @@ pub(crate) mod tests {
         apply(&mut s, Action::RefreshUpdates);
         assert!(s.updates_refresh);
         assert_eq!(s.updates.status, UpdateCheckStatus::Checking);
+    }
+
+    fn aur_yay_update() -> crate::aur::updates::AurUpdate {
+        crate::aur::updates::AurUpdate {
+            name: "yay-bin".to_string(),
+            installed: "12.4.2-1".to_string(),
+            available: "12.5.0-1".to_string(),
+        }
+    }
+
+    #[test]
+    fn aur_updates_are_listed_after_repo_updates_and_counted() {
+        let mut s = updates_state();
+        s.apply_aur_updates_reply(crate::aur::worker::UpdateReply {
+            result: Ok(vec![aur_yay_update()]),
+        });
+        assert_eq!(
+            s.updates.aur_status,
+            crate::app::state::AurUpdateStatus::Ready
+        );
+        assert_eq!(s.updates.visible.len(), 3);
+        assert_eq!(s.updates.aur_updates.len(), 1);
+        assert_eq!(s.updates_len(), 4);
+        assert_eq!(s.total_update_count(), 4);
+
+        s.tab = Tab::Updates;
+        for _ in 0..10 {
+            apply(&mut s, Action::MoveDown);
+        }
+        assert_eq!(s.updates.selected, 3);
+        assert_eq!(s.current_entry().unwrap().name, "yay-bin");
+    }
+
+    #[test]
+    fn aur_update_failure_degrades_gracefully_and_keeps_repo_updates() {
+        let mut s = updates_state();
+        s.apply_aur_updates_reply(crate::aur::worker::UpdateReply {
+            result: Err("offline".to_string()),
+        });
+        assert_eq!(
+            s.updates.aur_status,
+            crate::app::state::AurUpdateStatus::Failed
+        );
+        assert_eq!(s.updates.visible.len(), 3);
+        assert_eq!(s.total_update_count(), 3);
+    }
+
+    #[test]
+    fn repo_update_stays_on_pacman_even_when_a_helper_is_installed() {
+        let mut s = updates_state();
+        s.aur_helper = Some("yay".to_string());
+        s.tab = Tab::Updates;
+        apply(&mut s, Action::MoveDown); // ripgrep (repo update)
+        apply(&mut s, Action::RequestUpgradeSelected);
+        let modal = s.modal.as_ref().expect("confirm modal opens");
+        assert_eq!(modal.command.program, "sudo");
+        assert_eq!(
+            modal.command.args,
+            vec!["pacman", "-S", "--needed", "ripgrep"]
+        );
+        assert!(matches!(modal.action, txn::Action::Upgrade { .. }));
+    }
+
+    #[test]
+    fn aur_update_action_requires_and_uses_the_aur_helper() {
+        let mut s = updates_state();
+        s.apply_aur_updates_reply(crate::aur::worker::UpdateReply {
+            result: Ok(vec![aur_yay_update()]),
+        });
+        s.tab = Tab::Updates;
+        s.updates.selected = 3; // yay-bin
+
+        apply(&mut s, Action::RequestUpgradeSelected);
+        assert!(s.modal.is_none());
+        assert!(s
+            .last_result
+            .as_deref()
+            .unwrap_or("")
+            .contains("AUR helper"));
+
+        s.aur_helper = Some("yay".to_string());
+        apply(&mut s, Action::RequestUpgradeSelected);
+        let modal = s.modal.as_ref().expect("helper modal opens");
+        assert_eq!(modal.command.program, "yay");
+        assert_eq!(modal.command.args, vec!["-S", "--needed", "yay-bin"]);
+    }
+
+    #[test]
+    fn recompute_drops_an_aur_update_once_the_installed_version_catches_up() {
+        let mut s = updates_state();
+        s.apply_aur_updates_reply(crate::aur::worker::UpdateReply {
+            result: Ok(vec![aur_yay_update()]),
+        });
+        assert_eq!(s.updates.aur_updates.len(), 1);
+
+        let yay = s.entries.iter_mut().find(|e| e.name == "yay-bin").unwrap();
+        yay.local.as_mut().unwrap().version = "12.5.0-1".to_string();
+        s.recompute_updates();
+        assert!(s.updates.aur_updates.is_empty());
+        assert_eq!(s.total_update_count(), 3);
     }
 }

@@ -732,6 +732,51 @@ mod tests {
     }
 
     #[test]
+    fn updates_tab_lists_aur_updates_marked_distinctly() {
+        use ratatui::backend::TestBackend;
+        use ratatui::Terminal;
+
+        let mut s = crate::app::actions::tests::updates_state();
+        s.tab = Tab::Updates;
+        s.apply_aur_updates_reply(crate::aur::worker::UpdateReply {
+            result: Ok(vec![crate::aur::updates::AurUpdate {
+                name: "yay-bin".to_string(),
+                installed: "12.4.2-1".to_string(),
+                available: "12.5.0-1".to_string(),
+            }]),
+        });
+        let mut terminal = Terminal::new(TestBackend::new(120, 24)).unwrap();
+        terminal.draw(|f| render(f, &s)).unwrap();
+        let text = buffer_text(&terminal);
+
+        assert!(text.contains("4 updates available"), "{text}");
+        let aur = text.lines().find(|l| l.contains("yay-bin")).unwrap();
+        assert!(aur.contains("12.4.2-1"), "{aur}");
+        assert!(aur.contains("12.5.0-1"), "{aur}");
+        assert!(aur.contains("[AUR]"), "{aur}");
+        assert!(text
+            .lines()
+            .any(|l| l.contains("ripgrep") && l.contains("[extra]")));
+    }
+
+    #[test]
+    fn updates_tab_shows_a_short_note_when_the_aur_check_fails() {
+        use ratatui::backend::TestBackend;
+        use ratatui::Terminal;
+
+        let mut s = crate::app::actions::tests::updates_state();
+        s.tab = Tab::Updates;
+        s.apply_aur_updates_reply(crate::aur::worker::UpdateReply {
+            result: Err("offline".to_string()),
+        });
+        let mut terminal = Terminal::new(TestBackend::new(120, 24)).unwrap();
+        terminal.draw(|f| render(f, &s)).unwrap();
+        let text = buffer_text(&terminal);
+        assert!(text.contains("AUR offline"), "{text}");
+        assert!(text.contains("ripgrep"), "repo updates still shown: {text}");
+    }
+
+    #[test]
     fn updates_tab_says_so_when_nothing_is_out_of_date() {
         use ratatui::backend::TestBackend;
         use ratatui::Terminal;

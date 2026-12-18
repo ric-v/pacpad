@@ -3,6 +3,7 @@ mod app;
 mod aur;
 mod cli;
 mod config;
+mod desktop;
 mod launcher;
 mod omarchy;
 mod term;

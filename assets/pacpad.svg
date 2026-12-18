@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="pacpad">
+  <rect x="6" y="6" width="244" height="244" rx="46" fill="#121211"/>
+  <rect x="13" y="13" width="230" height="230" rx="39" fill="none" stroke="#d8ae34" stroke-width="8"/>
+  <path d="M100 128 L152 98 A60 60 0 1 0 152 158 Z" fill="#d8ae34"/>
+  <circle cx="116" cy="84" r="8" fill="#121211"/>
+  <circle cx="190" cy="128" r="12" fill="#ded6c8"/>
+  <circle cx="218" cy="128" r="5" fill="#6193be"/>
+</svg>

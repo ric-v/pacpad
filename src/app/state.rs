@@ -192,15 +192,34 @@ pub enum UpdateCheckStatus {
     Failed,
 }
 
+/// Where the background AUR info check stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AurUpdateStatus {
+    /// Not started (`--no-aur`, `aur_search = false`, or test states).
+    #[default]
+    Off,
+    /// Batched AUR info requests are in flight.
+    Checking,
+    /// AUR info was fetched and compared against installed versions.
+    Ready,
+    /// The AUR was unreachable or returned an error; repo updates and
+    /// any previously known AUR updates remain usable.
+    Failed,
+}
+
 /// The Updates tab: every installed repo package whose sync version
-/// is newer by `vercmp`, sorted by name. Foreign packages never
-/// appear -- the sync databases know nothing about AUR versions.
+/// is newer by `vercmp`, sorted by name, followed by foreign packages
+/// with a newer AUR version. Foreign packages are never reported as
+/// repo updates -- the sync databases know nothing about AUR versions.
 pub struct UpdatesState {
     /// Indices into `AppState::entries`, sorted by name.
     pub visible: Vec<usize>,
     pub selected: usize,
     pub checked: HashSet<String>,
     pub status: UpdateCheckStatus,
+    /// Newer AUR versions for installed foreign packages, sorted by name.
+    pub aur_updates: Vec<crate::aur::updates::AurUpdate>,
+    pub aur_status: AurUpdateStatus,
     /// Newer pacpad version on GitHub Releases (e.g. `"0.2.2"`), if any.
     pub self_update: Option<String>,
 }
@@ -376,6 +395,8 @@ impl AppState {
                 selected: 0,
                 checked: HashSet::new(),
                 status: UpdateCheckStatus::LocalOnly,
+                aur_updates: Vec::new(),
+                aur_status: AurUpdateStatus::Off,
                 self_update: None,
             },
             modal: None,
@@ -482,10 +503,46 @@ impl AppState {
         }
     }
 
+    /// Installed foreign packages as `(name, version)` pairs, for the
+    /// background AUR update check.
+    pub fn foreign_installed(&self) -> Vec<(String, String)> {
+        self.entries
+            .iter()
+            .filter(|e| e.is_foreign())
+            .filter_map(|e| {
+                let local = e.local.as_ref()?;
+                Some((e.name.clone(), local.version.clone()))
+            })
+            .collect()
+    }
+
+    /// Merges a background AUR update-check reply. A network failure
+    /// leaves repo updates (and any previously known AUR updates)
+    /// intact and only records the degraded status.
+    pub fn apply_aur_updates_reply(&mut self, reply: crate::aur::worker::UpdateReply) {
+        match reply.result {
+            Ok(found) => {
+                self.updates.aur_updates = found;
+                self.updates.aur_status = AurUpdateStatus::Ready;
+            }
+            Err(_) => {
+                self.updates.aur_status = AurUpdateStatus::Failed;
+            }
+        }
+        self.recompute_updates();
+    }
+
     /// Total pending updates shown on the Updates tab badge: repo
-    /// package updates plus a newer pacpad release if available.
+    /// package updates, AUR updates, plus a newer pacpad release.
     pub fn total_update_count(&self) -> usize {
-        self.updates.visible.len() + usize::from(self.updates.self_update.is_some())
+        self.updates.visible.len()
+            + self.updates.aur_updates.len()
+            + usize::from(self.updates.self_update.is_some())
+    }
+
+    /// Total rows in the Updates tab: repo rows followed by AUR rows.
+    pub fn updates_len(&self) -> usize {
+        self.updates.visible.len() + self.updates.aur_updates.len()
     }
 
     /// The package names an action should target: the multi-selected
@@ -567,8 +624,22 @@ impl AppState {
             .filter(|(_, e)| e.has_update())
             .map(|(i, _)| i)
             .collect();
-        if self.updates.selected >= self.updates.visible.len() {
-            self.updates.selected = self.updates.visible.len().saturating_sub(1);
+        let entries = &self.entries;
+        self.updates.aur_updates.retain_mut(|u| {
+            let Some(entry) = entries.iter().find(|e| e.name == u.name) else {
+                return false;
+            };
+            if !entry.is_foreign() {
+                return false;
+            }
+            let Some(local) = &entry.local else {
+                return false;
+            };
+            u.installed = local.version.clone();
+            crate::alpm::vercmp::vercmp(&u.available, &u.installed) == std::cmp::Ordering::Greater
+        });
+        if self.updates.selected >= self.updates_len() {
+            self.updates.selected = self.updates_len().saturating_sub(1);
         }
     }
 
@@ -693,11 +764,18 @@ impl AppState {
                 .results
                 .get(self.search.selected)
                 .map(|&(i, _)| &self.entries[i]),
-            Tab::Updates => self
-                .updates
-                .visible
-                .get(self.updates.selected)
-                .map(|&i| &self.entries[i]),
+            Tab::Updates => {
+                if let Some(&i) = self.updates.visible.get(self.updates.selected) {
+                    Some(&self.entries[i])
+                } else {
+                    let aur = self.updates.aur_updates.get(
+                        self.updates
+                            .selected
+                            .saturating_sub(self.updates.visible.len()),
+                    )?;
+                    self.entries.iter().find(|e| e.name == aur.name)
+                }
+            }
             Tab::Apps => None,
         }
     }

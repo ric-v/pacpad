@@ -90,7 +90,10 @@ pub fn render(frame: &mut Frame, area: Rect, modal: &Modal) {
         lines.push(Line::default());
     }
 
-    if matches!(modal.action, crate::txn::Action::Upgrade { .. }) {
+    if matches!(
+        modal.action,
+        crate::txn::Action::Upgrade { .. } | crate::txn::Action::AurUpgrade { .. }
+    ) {
         for (i, line) in PARTIAL_UPGRADE_WARNING.iter().enumerate() {
             let style = if i == 0 {
                 Style::default()
@@ -212,7 +215,7 @@ fn title_for(modal: &Modal) -> &'static str {
         Action::MarkExplicit { .. } => "Mark Explicit",
         Action::MarkDependency { .. } => "Mark as Dependency",
         Action::UpdateSystem => "Update System",
-        Action::Upgrade { .. } => "Update Selected",
+        Action::Upgrade { .. } | Action::AurUpgrade { .. } => "Update Selected",
         Action::ListFiles { .. } => "List Files",
         Action::OpenUrl { .. } => "Open URL",
         Action::SelfUpdate { .. } => "Upgrade pacpad",
@@ -227,7 +230,10 @@ fn content_height(modal: &Modal) -> u16 {
     if matches!(modal.action, crate::txn::Action::Remove { .. }) {
         h += 3;
     }
-    if matches!(modal.action, crate::txn::Action::Upgrade { .. }) {
+    if matches!(
+        modal.action,
+        crate::txn::Action::Upgrade { .. } | crate::txn::Action::AurUpgrade { .. }
+    ) {
         h += PARTIAL_UPGRADE_WARNING.len() as u16 + 1;
     }
     if modal.is_guarded() {

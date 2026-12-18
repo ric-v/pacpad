@@ -17,6 +17,6 @@ pub mod prompt;
 pub use embed::{KeyOutcome, PtySession, RunningView, SpawnOptions};
 pub use guard::{protected_among, CONFIRMATION_PHRASE};
 pub use plan::{
-    overlay_label, plan as plan_command, plan_distro_update, wants_overlay, Action, PlannedCommand,
-    SelfUpdateMode,
+    is_self_update, overlay_label, plan as plan_command, plan_distro_update, wants_overlay, Action,
+    PlannedCommand, SelfUpdateMode,
 };

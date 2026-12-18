@@ -715,10 +715,7 @@ mod tests {
             .unwrap();
         assert!(cells[..pos].iter().all(|c| *c == Lane::Eaten));
         assert!(cells[pos + 1..].iter().all(|c| *c == Lane::Pellet));
-        assert_eq!(
-            lane(10, Some(1.0), None, 0, false)[9],
-            Lane::Chomper(true)
-        );
+        assert_eq!(lane(10, Some(1.0), None, 0, false)[9], Lane::Chomper(true));
     }
 
     #[test]

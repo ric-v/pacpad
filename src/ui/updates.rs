@@ -16,11 +16,12 @@ use ratatui::Frame;
 
 use super::{detail, theme};
 use crate::alpm::index::PackageEntry;
-use crate::app::state::UpdateCheckStatus;
+use crate::app::state::{AurUpdateStatus, UpdateCheckStatus};
 use crate::app::AppState;
+use crate::aur::updates::AurUpdate;
 
 pub fn render_subheader(frame: &mut Frame, area: Rect, state: &AppState) {
-    let count = state.updates.visible.len();
+    let count = state.updates_len();
     let mut spans = vec![Span::styled(
         format!(
             " {count} update{} available",
@@ -57,7 +58,7 @@ pub fn render_subheader(frame: &mut Frame, area: Rect, state: &AppState) {
                 .add_modifier(Modifier::BOLD),
         ));
     }
-    let (note, note_color) = match state.updates.status {
+    let (mut note, note_color) = match state.updates.status {
         UpdateCheckStatus::Checking => (
             format!("{} checking repos", super::glyphs::loader(state.tick, 5)),
             theme::fg_dim(),
@@ -66,6 +67,11 @@ pub fn render_subheader(frame: &mut Frame, area: Rect, state: &AppState) {
         UpdateCheckStatus::LocalOnly => ("from local sync dbs".to_string(), theme::fg_faint()),
         UpdateCheckStatus::Failed => ("offline · local sync dbs".to_string(), theme::fg_faint()),
     };
+    match state.updates.aur_status {
+        AurUpdateStatus::Off | AurUpdateStatus::Ready => {}
+        AurUpdateStatus::Checking => note.push_str(" · checking AUR"),
+        AurUpdateStatus::Failed => note.push_str(" · AUR offline"),
+    }
     let cols = Layout::horizontal([
         Constraint::Min(0),
         Constraint::Length(note.chars().count() as u16 + 2),
@@ -84,7 +90,7 @@ pub fn render_body(frame: &mut Frame, area: Rect, state: &AppState) {
     let cols =
         Layout::horizontal([Constraint::Min(10), Constraint::Length(detail_width)]).split(area);
 
-    if state.updates.visible.is_empty() {
+    if state.updates.visible.is_empty() && state.updates.aur_updates.is_empty() {
         let lines = if let Some(ver) = &state.updates.self_update {
             vec![
                 Line::default(),
@@ -106,7 +112,9 @@ pub fn render_body(frame: &mut Frame, area: Rect, state: &AppState) {
                     Style::default().fg(theme::fg_dim()),
                 ),
             ]
-        } else if state.updates.status == UpdateCheckStatus::Checking {
+        } else if state.updates.status == UpdateCheckStatus::Checking
+            || state.updates.aur_status == AurUpdateStatus::Checking
+        {
             vec![
                 Line::default(),
                 Line::styled(
@@ -121,7 +129,7 @@ pub fn render_body(frame: &mut Frame, area: Rect, state: &AppState) {
                         .add_modifier(Modifier::BOLD),
                 ),
                 Line::styled(
-                    "syncing repo databases in the background",
+                    "syncing repo databases and checking the AUR",
                     Style::default().fg(theme::fg_faint()),
                 ),
             ]
@@ -169,7 +177,10 @@ pub fn render_body(frame: &mut Frame, area: Rect, state: &AppState) {
                     .fg(theme::yellow())
                     .add_modifier(Modifier::BOLD),
             ),
-            Span::styled("  ·  press P to upgrade", Style::default().fg(theme::fg_dim())),
+            Span::styled(
+                "  ·  press P to upgrade",
+                Style::default().fg(theme::fg_dim()),
+            ),
         ]);
         frame.render_widget(Paragraph::new(banner), rows[0]);
         render_table(frame, rows[1], state);
@@ -198,6 +209,13 @@ fn render_table(frame: &mut Frame, area: Rect, state: &AppState) {
             let e = &state.entries[i];
             update_row(e, state.updates.checked.contains(&e.name))
         })
+        .chain(
+            state
+                .updates
+                .aur_updates
+                .iter()
+                .map(|u| aur_update_row(u, state.updates.checked.contains(&u.name))),
+        )
         .collect();
 
     let widths = [
@@ -250,5 +268,30 @@ fn update_row(entry: &PackageEntry, checked: bool) -> Row<'static> {
         Cell::from(Span::styled("→", Style::default().fg(theme::fg_faint()))),
         Cell::from(Span::styled(available, Style::default().fg(theme::green()))),
         Cell::from(Span::styled(repo, Style::default().fg(theme::fg_faint()))),
+    ])
+}
+
+fn aur_update_row(update: &AurUpdate, checked: bool) -> Row<'static> {
+    Row::new(vec![
+        super::check_cell(checked),
+        Cell::from(Span::styled(
+            update.name.clone(),
+            Style::default().fg(theme::fg()),
+        )),
+        Cell::from(Span::styled(
+            update.installed.clone(),
+            Style::default().fg(theme::fg_dim()),
+        )),
+        Cell::from(Span::styled("→", Style::default().fg(theme::fg_faint()))),
+        Cell::from(Span::styled(
+            update.available.clone(),
+            Style::default().fg(theme::green()),
+        )),
+        Cell::from(Span::styled(
+            "[AUR]",
+            Style::default()
+                .fg(theme::amber())
+                .add_modifier(Modifier::BOLD),
+        )),
     ])
 }

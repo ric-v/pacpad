@@ -41,8 +41,9 @@ fi
 cargo build --locked --release --target "$target"
 
 rm -rf "${dist:?}/$name" "$dist/$name.tar.gz" "$dist/$name.tar.gz.sha256"
-mkdir -p "$dist/$name"
+mkdir -p "$dist/$name/assets"
 cp "target/$target/release/pacpad" LICENSE README.md "$dist/$name/"
+cp assets/pacpad.svg assets/pacpad.desktop "$dist/$name/assets/"
 (cd "$dist" && tar czf "$name.tar.gz" "$name" && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
 rm -rf "${dist:?}/$name"
 echo "built  dist/$name.tar.gz"

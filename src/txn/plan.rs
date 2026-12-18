@@ -83,10 +83,14 @@ pub enum Action {
         packages: Vec<String>,
     },
     UpdateSystem,
-    /// Upgrades just these packages to the version the (already
-    /// synced) repo databases offer: `pacman -S --needed`. Repo
-    /// packages only -- the Updates tab never lists foreign ones.
+    /// Upgrades just these repo packages with `pacman -S --needed`.
     Upgrade {
+        packages: Vec<String>,
+    },
+    /// Upgrades selected AUR updates through the AUR helper
+    /// (`helper -S --needed`); refused before planning if no helper
+    /// is installed.
+    AurUpgrade {
         packages: Vec<String>,
     },
     ListFiles {
@@ -114,7 +118,8 @@ impl Action {
             | Action::RemoveOrphans { packages }
             | Action::MarkExplicit { packages }
             | Action::MarkDependency { packages }
-            | Action::Upgrade { packages } => packages,
+            | Action::Upgrade { packages }
+            | Action::AurUpgrade { packages } => packages,
             Action::UpdateSystem
             | Action::ListFiles { .. }
             | Action::OpenUrl { .. }
@@ -168,6 +173,17 @@ pub fn plan(action: &Action, aur_helper: Option<&str>) -> PlannedCommand {
             "sudo",
             prefixed_args_2("pacman", "-S", "--needed", packages),
         ),
+        Action::AurUpgrade { packages } => match aur_helper {
+            Some(helper) => {
+                let mut args = vec!["-S".to_string(), "--needed".to_string()];
+                args.extend(packages.iter().cloned());
+                PlannedCommand::new(helper, args)
+            }
+            None => PlannedCommand::new(
+                "sudo",
+                prefixed_args_2("pacman", "-S", "--needed", packages),
+            ),
+        },
         Action::ListFiles { package } => {
             PlannedCommand::new("pacman", vec!["-Ql".to_string(), package.clone()])
         }
@@ -198,6 +214,16 @@ pub fn plan(action: &Action, aur_helper: Option<&str>) -> PlannedCommand {
 /// full-screen gum prompt mid-run was the step people got stuck on.
 pub fn plan_distro_update(program: &str) -> PlannedCommand {
     PlannedCommand::new(program, vec!["-y".to_string()])
+}
+
+/// Whether this planned command is pacpad's own GitHub `install.sh`
+/// self-update (as opposed to an ordinary package operation).
+pub fn is_self_update(cmd: &PlannedCommand) -> bool {
+    cmd.program == "bash"
+        && cmd
+            .args
+            .iter()
+            .any(|a| a.contains("pacpad/main/scripts/install.sh"))
 }
 
 /// Whether a planned command is a package transaction the animated
@@ -233,12 +259,7 @@ pub fn overlay_label(cmd: &PlannedCommand) -> String {
         ),
         k => format!("{verb} {k} packages"),
     };
-    if cmd.program == "bash"
-        && cmd
-            .args
-            .iter()
-            .any(|a| a.contains("pacpad/main/scripts/install.sh"))
-    {
+    if is_self_update(cmd) {
         return "Upgrading pacpad".to_string();
     }
     let distro_updater = cmd.program.ends_with(crate::omarchy::UPDATE_COMMAND);
@@ -488,6 +509,18 @@ mod tests {
     }
 
     #[test]
+    fn aur_upgrade_uses_the_helper_with_needed() {
+        let action = Action::AurUpgrade {
+            packages: pkgs(&["yay-bin"]),
+        };
+        let cmd = plan(&action, Some("yay"));
+        assert_eq!(cmd.program, "yay");
+        assert_eq!(cmd.args, vec!["-S", "--needed", "yay-bin"]);
+        assert_eq!(overlay_label(&cmd), "Upgrading yay-bin");
+        assert!(!action.is_destructive_removal());
+    }
+
+    #[test]
     fn list_files_and_open_url_need_no_privilege() {
         let files = plan(
             &Action::ListFiles {
@@ -553,6 +586,13 @@ mod tests {
         assert!(bin.display.contains("--version v0.3.0"));
         assert!(!wants_overlay(&bin));
         assert_eq!(overlay_label(&bin), "Upgrading pacpad");
+        assert!(is_self_update(&bin));
+        assert!(!is_self_update(&plan(
+            &Action::Install {
+                packages: pkgs(&["ripgrep"])
+            },
+            None
+        )));
 
         let src = plan(
             &Action::SelfUpdate {

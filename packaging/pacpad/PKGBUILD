@@ -45,4 +45,6 @@ package() {
   install -Dm755 target/release/pacpad "$pkgdir/usr/bin/pacpad"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+  install -Dm644 assets/pacpad.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/pacpad.svg"
+  install -Dm644 assets/pacpad.desktop "$pkgdir/usr/share/applications/pacpad.desktop"
 }

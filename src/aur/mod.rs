@@ -8,4 +8,5 @@
 
 pub mod helper;
 pub mod rpc;
+pub mod updates;
 pub mod worker;

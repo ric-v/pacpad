@@ -17,6 +17,9 @@ pub const TIMEOUT: Duration = Duration::from_secs(5);
 pub const CACHE_TTL: Duration = Duration::from_secs(10 * 60);
 /// aurweb rejects shorter search terms with "Query arg too small".
 pub const MIN_QUERY_LEN: usize = 2;
+/// aurweb's info endpoint accepts repeated `arg[]` query parameters;
+/// keep request URLs comfortably under common proxy/server limits.
+pub const INFO_BATCH_SIZE: usize = 150;
 /// A popular term can match thousands of packages; nobody scrolls
 /// that far in a TUI, and the response body is capped regardless.
 const MAX_BODY_BYTES: u64 = 8 * 1024 * 1024;
@@ -77,6 +80,27 @@ pub fn search_url(base: &str, query: &str) -> String {
     )
 }
 
+/// `{base}/rpc/v5/info?arg[]=a&arg[]=b...`, with each package name
+/// percent-encoded as one query value.
+pub fn info_url(base: &str, names: &[String]) -> String {
+    let mut url = format!("{}/rpc/v5/info", base.trim_end_matches('/'));
+    for (i, name) in names.iter().enumerate() {
+        url.push(if i == 0 { '?' } else { '&' });
+        url.push_str("arg[]=");
+        url.push_str(&percent_encode(name));
+    }
+    url
+}
+
+/// The AUR base URL, overridable with `PACPAD_AUR_URL` for tests and
+/// mirrors.
+pub fn base_url() -> String {
+    std::env::var("PACPAD_AUR_URL")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| DEFAULT_BASE_URL.to_string())
+}
+
 fn percent_encode(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
@@ -100,9 +124,22 @@ pub fn default_agent() -> ureq::Agent {
 
 /// One uncached search request.
 pub fn fetch(agent: &ureq::Agent, base: &str, query: &str) -> anyhow::Result<String> {
-    let url = search_url(base, query);
+    get_body(agent, &search_url(base, query))
+}
+
+/// One uncached info request for a single batch of package names.
+pub fn fetch_info(
+    agent: &ureq::Agent,
+    base: &str,
+    names: &[String],
+) -> anyhow::Result<Vec<AurPackage>> {
+    let body = get_body(agent, &info_url(base, names))?;
+    parse_response(&body)
+}
+
+fn get_body(agent: &ureq::Agent, url: &str) -> anyhow::Result<String> {
     let mut resp = agent
-        .get(&url)
+        .get(url)
         .header("Accept", "application/json")
         .call()
         .map_err(|e| anyhow::anyhow!("AUR request failed: {e}"))?;
@@ -205,6 +242,7 @@ pub(crate) mod tests {
     use std::sync::Arc;
 
     pub(crate) const SAMPLE: &str = include_str!("../../tests/fixtures/aur/search-yay.json");
+    pub(crate) const INFO_SAMPLE: &str = include_str!("../../tests/fixtures/aur/info-batch.json");
     const SAMPLE_ERROR: &str = include_str!("../../tests/fixtures/aur/error-too-many.json");
 
     /// A one-thread HTTP stub on 127.0.0.1 that answers every request
@@ -305,6 +343,30 @@ pub(crate) mod tests {
         assert_eq!(
             search_url("http://x", "c++ lib/ä"),
             "http://x/rpc/v5/search/c%2B%2B%20lib%2F%C3%A4?by=name-desc"
+        );
+    }
+
+    #[test]
+    fn info_url_encodes_each_name_as_an_arg_parameter() {
+        assert_eq!(
+            info_url(
+                "https://aur.archlinux.org/",
+                &["yay-bin".into(), "c++".into()]
+            ),
+            "https://aur.archlinux.org/rpc/v5/info?arg[]=yay-bin&arg[]=c%2B%2B"
+        );
+    }
+
+    #[test]
+    fn fetch_info_queries_the_stub_server_and_parses_multiinfo() {
+        let s = stub(200, INFO_SAMPLE, Duration::ZERO);
+        let agent = test_agent(Duration::from_secs(5));
+        let names = vec!["yay-bin".to_string(), "paru".to_string()];
+        let hits = fetch_info(&agent, &s.base, &names).unwrap();
+        assert_eq!(hits.len(), 3);
+        assert_eq!(
+            *s.last_request.lock().unwrap(),
+            "GET /rpc/v5/info?arg[]=yay-bin&arg[]=paru HTTP/1.1"
         );
     }
 

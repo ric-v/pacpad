@@ -81,6 +81,15 @@ if [ "$uninstall" = 1 ]; then
     rm -f "$prefix/bin/pacpad"
     removed=1
   fi
+  data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
+  for f in "$data_home/icons/hicolor/scalable/apps/pacpad.svg" \
+           "$data_home/applications/pacpad.desktop"; do
+    if [ -f "$f" ]; then
+      say "removing $f"
+      rm -f "$f"
+      removed=1
+    fi
+  done
   [ "$removed" = 1 ] || say "pacpad is not installed"
   exit 0
 fi
@@ -140,6 +149,27 @@ if [ "$local_install" = 1 ]; then
   tar xzf "$asset"
   install -Dm755 "${asset%.tar.gz}/pacpad" "$prefix/bin/pacpad"
   say "installed $prefix/bin/pacpad"
+  data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
+  asset_dir="${asset%.tar.gz}"
+  icon_ok=1
+  if [ -f "$asset_dir/assets/pacpad.svg" ] && [ -f "$asset_dir/assets/pacpad.desktop" ]; then
+    install -Dm644 "$asset_dir/assets/pacpad.svg" \
+      "$data_home/icons/hicolor/scalable/apps/pacpad.svg" || icon_ok=0
+    install -Dm644 "$asset_dir/assets/pacpad.desktop" \
+      "$data_home/applications/pacpad.desktop" || icon_ok=0
+  else
+    # Older release tarballs predate assets/; the freshly installed
+    # binary carries both files embedded.
+    "$prefix/bin/pacpad" desktop install >/dev/null 2>&1 || icon_ok=0
+  fi
+  if [ "$icon_ok" = 1 ]; then
+    if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+      gtk-update-icon-cache -q -t -f "$data_home/icons/hicolor" >/dev/null 2>&1 || true
+    fi
+    say "installed icon and desktop entry under $data_home"
+  else
+    say "warning: could not install icon and desktop entry"
+  fi
   case ":$PATH:" in
     *":$prefix/bin:"*) ;;
     *) say "add $prefix/bin to your PATH to run pacpad" ;;
