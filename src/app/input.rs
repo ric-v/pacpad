@@ -78,13 +78,30 @@ pub fn map_key(state: &AppState, key: KeyEvent) -> Option<Action> {
         Tab::Installed => map_installed_key(key),
         Tab::Apps => map_apps_key(key),
         Tab::Updates => map_updates_key(key),
+        Tab::System => map_system_key(key),
+    }
+}
+
+fn map_system_key(key: KeyEvent) -> Option<Action> {
+    match key.code {
+        KeyCode::Char('q') => Some(Action::Quit),
+        KeyCode::Char(d @ '1'..='5') => Tab::from_digit(d).map(Action::GoToTab),
+        KeyCode::Up | KeyCode::Char('k') => Some(Action::MoveUp),
+        KeyCode::Down | KeyCode::Char('j') => Some(Action::MoveDown),
+        KeyCode::Left | KeyCode::Char('h') => Some(Action::SystemPrevSection),
+        KeyCode::Right | KeyCode::Char('l') => Some(Action::SystemNextSection),
+        KeyCode::Enter => Some(Action::SystemActivate),
+        KeyCode::Char('C') => Some(Action::RequestCleanCache),
+        KeyCode::Char('n') => Some(Action::RequestOpenNews),
+        _ => None,
     }
 }
 
 fn map_apps_key(key: KeyEvent) -> Option<Action> {
     match key.code {
         KeyCode::Char('q') => Some(Action::Quit),
-        KeyCode::Char(d @ '1'..='4') => Tab::from_digit(d).map(Action::GoToTab),
+        KeyCode::Char(d @ '1'..='5') => Tab::from_digit(d).map(Action::GoToTab),
+        KeyCode::Char('n') => Some(Action::RequestOpenNews),
         KeyCode::Up | KeyCode::Char('k') => Some(Action::MoveUp),
         KeyCode::Down | KeyCode::Char('j') => Some(Action::MoveDown),
         KeyCode::Char('a') => Some(Action::RequestAddWebapp),
@@ -123,7 +140,7 @@ fn map_installed_key(key: KeyEvent) -> Option<Action> {
     match key.code {
         KeyCode::Char('q') => Some(Action::Quit),
         KeyCode::Char('/') => Some(Action::GoToTab(Tab::Search)),
-        KeyCode::Char(d @ '1'..='4') => Tab::from_digit(d).map(Action::GoToTab),
+        KeyCode::Char(d @ '1'..='5') => Tab::from_digit(d).map(Action::GoToTab),
         KeyCode::Up | KeyCode::Char('k') => Some(Action::MoveUp),
         KeyCode::Down | KeyCode::Char('j') => Some(Action::MoveDown),
         KeyCode::Left | KeyCode::Char('h') => Some(Action::CycleFilterPrev),
@@ -142,6 +159,7 @@ fn map_installed_key(key: KeyEvent) -> Option<Action> {
         KeyCode::Char('f') => Some(Action::RequestListFiles),
         KeyCode::Char('o') => Some(Action::RequestOpenUrl),
         KeyCode::Char('O') => Some(Action::RequestRemoveOrphans),
+        KeyCode::Char('n') => Some(Action::RequestOpenNews),
         _ => None,
     }
 }
@@ -207,13 +225,15 @@ fn map_help_key(key: KeyEvent) -> Option<Action> {
 fn map_updates_key(key: KeyEvent) -> Option<Action> {
     match key.code {
         KeyCode::Char('q') => Some(Action::Quit),
-        KeyCode::Char(d @ '1'..='4') => Tab::from_digit(d).map(Action::GoToTab),
+        KeyCode::Char(d @ '1'..='5') => Tab::from_digit(d).map(Action::GoToTab),
         KeyCode::Up | KeyCode::Char('k') => Some(Action::MoveUp),
         KeyCode::Down | KeyCode::Char('j') => Some(Action::MoveDown),
         KeyCode::Char(' ') => Some(Action::ToggleSelectCurrent),
         KeyCode::Char('u') => Some(Action::RequestUpdateSystem),
         KeyCode::Char('r') => Some(Action::RefreshUpdates),
         KeyCode::Char('P') => Some(Action::RequestSelfUpdate),
+        KeyCode::Char('C') => Some(Action::RequestCleanCache),
+        KeyCode::Char('n') => Some(Action::RequestOpenNews),
         KeyCode::Enter => Some(Action::RequestUpgradeSelected),
         KeyCode::Char('o') => Some(Action::RequestOpenUrl),
         _ => None,

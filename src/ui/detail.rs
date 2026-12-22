@@ -125,6 +125,26 @@ pub fn render(frame: &mut Frame, area: Rect, entry: Option<&PackageEntry>) {
         ));
     }
 
+    let optdepends: &[String] = entry
+        .local
+        .as_ref()
+        .map(|l| l.optdepends.as_slice())
+        .or_else(|| entry.sync.as_ref().map(|s| s.optdepends.as_slice()))
+        .unwrap_or(&[]);
+    if !optdepends.is_empty() {
+        lines.push(Line::default());
+        lines.push(Line::styled(
+            " OPTIONAL DEPENDS",
+            Style::default().fg(theme::fg_faint()),
+        ));
+        for dep in optdepends {
+            lines.push(Line::styled(
+                format!(" {dep}"),
+                Style::default().fg(theme::fg_dim()),
+            ));
+        }
+    }
+
     frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
 }
 

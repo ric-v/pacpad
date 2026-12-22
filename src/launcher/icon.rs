@@ -70,8 +70,8 @@ pub fn resolve_and_store(app_name: &str, source: IconSource) -> anyhow::Result<P
 
 fn fetch_and_store(url: &str, icons_dir: &Path, slug: &str) -> anyhow::Result<PathBuf> {
     let bytes = fetch(url)?;
-    validate_image_bytes(&bytes, url)?;
-    let dest = icons_dir.join(format!("{slug}.png"));
+    let ext = validate_image_bytes(&bytes, url)?;
+    let dest = icons_dir.join(format!("{slug}.{ext}"));
     std::fs::write(&dest, bytes)?;
     Ok(dest)
 }
@@ -97,7 +97,10 @@ fn fetch(url: &str) -> anyhow::Result<Vec<u8>> {
 /// cheap textual sniff, since SVG has no fixed magic bytes) -- rejects
 /// anything else, including an empty response or an HTML error page a
 /// broken favicon URL might return instead of failing outright.
-fn validate_image_bytes(bytes: &[u8], source: &str) -> anyhow::Result<()> {
+/// Returns the detected file extension so fetched icons (e.g. SVGs
+/// from dashboardicons.com) are saved with an extension desktop
+/// launchers know how to decode.
+fn validate_image_bytes(bytes: &[u8], source: &str) -> anyhow::Result<&'static str> {
     if bytes.is_empty() {
         anyhow::bail!("{source}: empty response");
     }
@@ -107,17 +110,27 @@ fn validate_image_bytes(bytes: &[u8], source: &str) -> anyhow::Result<()> {
             bytes.len()
         );
     }
-    let looks_like_image = bytes.starts_with(b"\x89PNG\r\n\x1a\n")
-        || bytes.starts_with(b"\xff\xd8\xff")
-        || bytes.starts_with(b"GIF87a")
-        || bytes.starts_with(b"GIF89a")
-        || bytes.starts_with(b"BM")
-        || (bytes.starts_with(b"RIFF") && bytes.len() > 12 && &bytes[8..12] == b"WEBP")
-        || looks_like_svg(bytes);
-    if !looks_like_image {
-        anyhow::bail!("{source}: doesn't look like a supported image (png/jpeg/gif/webp/bmp/svg)");
+    detect_image_ext(bytes).ok_or_else(|| {
+        anyhow::anyhow!("{source}: doesn't look like a supported image (png/jpeg/gif/webp/bmp/svg)")
+    })
+}
+
+fn detect_image_ext(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("png")
+    } else if bytes.starts_with(b"\xff\xd8\xff") {
+        Some("jpg")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some("gif")
+    } else if bytes.starts_with(b"BM") {
+        Some("bmp")
+    } else if bytes.starts_with(b"RIFF") && bytes.len() > 12 && &bytes[8..12] == b"WEBP" {
+        Some("webp")
+    } else if looks_like_svg(bytes) {
+        Some("svg")
+    } else {
+        None
     }
-    Ok(())
 }
 
 fn looks_like_svg(bytes: &[u8]) -> bool {
@@ -176,9 +189,19 @@ mod tests {
 
     #[test]
     fn validate_accepts_real_magic_bytes_and_rejects_garbage() {
-        assert!(validate_image_bytes(b"\x89PNG\r\n\x1a\nrest-of-file", "test").is_ok());
-        assert!(validate_image_bytes(b"\xff\xd8\xffrest", "test").is_ok());
-        assert!(validate_image_bytes(b"<svg xmlns=\"...\">", "test").is_ok());
+        assert_eq!(
+            validate_image_bytes(b"\x89PNG\r\n\x1a\nrest-of-file", "test").unwrap(),
+            "png"
+        );
+        assert_eq!(validate_image_bytes(b"\xff\xd8\xffrest", "test").unwrap(), "jpg");
+        assert_eq!(
+            validate_image_bytes(b"<svg xmlns=\"...\">", "test").unwrap(),
+            "svg"
+        );
+        assert_eq!(
+            validate_image_bytes(b"RIFF\x00\x00\x00\x00WEBPrest", "test").unwrap(),
+            "webp"
+        );
         assert!(validate_image_bytes(b"<!DOCTYPE html><html>", "test").is_err());
         assert!(validate_image_bytes(b"", "test").is_err());
     }

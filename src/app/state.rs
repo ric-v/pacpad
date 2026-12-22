@@ -22,10 +22,17 @@ pub enum Tab {
     Search,
     Apps,
     Updates,
+    System,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 4] = [Tab::Installed, Tab::Search, Tab::Apps, Tab::Updates];
+    pub const ALL: [Tab; 5] = [
+        Tab::Installed,
+        Tab::Search,
+        Tab::Apps,
+        Tab::Updates,
+        Tab::System,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -33,6 +40,7 @@ impl Tab {
             Tab::Search => "2 Search",
             Tab::Apps => "3 Apps",
             Tab::Updates => "4 Updates",
+            Tab::System => "5 System",
         }
     }
 
@@ -52,7 +60,70 @@ impl Tab {
             '2' => Some(Tab::Search),
             '3' => Some(Tab::Apps),
             '4' => Some(Tab::Updates),
+            '5' => Some(Tab::System),
             _ => None,
+        }
+    }
+}
+
+/// Sections inside the `5 System` tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SystemSection {
+    #[default]
+    Doctor,
+    Cache,
+    Pacnew,
+    Bundles,
+    Tools,
+}
+
+impl SystemSection {
+    pub const ALL: [SystemSection; 5] = [
+        SystemSection::Doctor,
+        SystemSection::Cache,
+        SystemSection::Pacnew,
+        SystemSection::Bundles,
+        SystemSection::Tools,
+    ];
+
+    pub fn next(self) -> Self {
+        let i = Self::ALL.iter().position(|s| *s == self).unwrap_or(0);
+        Self::ALL[(i + 1) % Self::ALL.len()]
+    }
+
+    pub fn prev(self) -> Self {
+        let i = Self::ALL.iter().position(|s| *s == self).unwrap_or(0);
+        Self::ALL[(i + Self::ALL.len() - 1) % Self::ALL.len()]
+    }
+}
+
+/// Non-package I/O actions triggered from `5 System`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SystemAction {
+    ExportManifest,
+    InitConfig,
+    RefreshChecks,
+}
+
+/// State for the `5 System` maintenance & advanced tools tab.
+#[derive(Debug, Clone, Default)]
+pub struct SystemState {
+    pub section: SystemSection,
+    pub selected: usize,
+    pub checks: Vec<crate::diagnostics::CheckResult>,
+    pub cached_packages: Vec<crate::alpm::cache::CachedPackage>,
+    pub pacnew_files: Vec<crate::alpm::pacnew::PacnewFile>,
+    pub pending_action: Option<SystemAction>,
+}
+
+impl SystemState {
+    pub fn len(&self) -> usize {
+        match self.section {
+            SystemSection::Doctor => self.checks.len(),
+            SystemSection::Cache => self.cached_packages.len(),
+            SystemSection::Pacnew => self.pacnew_files.len(),
+            SystemSection::Bundles => crate::bundles::all().len(),
+            SystemSection::Tools => 3,
         }
     }
 }
@@ -207,6 +278,20 @@ pub enum AurUpdateStatus {
     Failed,
 }
 
+/// Where the background Arch News RSS check stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum NewsStatus {
+    /// Disabled (`news_check = false`) or not started in tests.
+    #[default]
+    Off,
+    /// Fetch in flight.
+    Loading,
+    /// Headlines loaded (from cache or network).
+    Ready,
+    /// Offline or RSS parse failed.
+    Failed,
+}
+
 /// The Updates tab: every installed repo package whose sync version
 /// is newer by `vercmp`, sorted by name, followed by foreign packages
 /// with a newer AUR version. Foreign packages are never reported as
@@ -222,6 +307,15 @@ pub struct UpdatesState {
     pub aur_status: AurUpdateStatus,
     /// Newer pacpad version on GitHub Releases (e.g. `"0.2.2"`), if any.
     pub self_update: Option<String>,
+    /// Latest Arch Linux News headlines shown on the Updates landing page.
+    pub news: Vec<crate::alpm::news::NewsItem>,
+    pub news_status: NewsStatus,
+    /// Number of `.pacnew` / `.pacsave` files found under `/etc`.
+    pub pacnew_count: usize,
+    /// Total and reclaimable bytes in pacman's package cache.
+    pub cache_total: u64,
+    pub cache_reclaimable: u64,
+    pub cache_keep: usize,
 }
 
 /// A confirm modal awaiting the user's Enter/Esc -- built by
@@ -274,6 +368,7 @@ pub struct AppState {
     pub installed: InstalledState,
     pub search: SearchState,
     pub updates: UpdatesState,
+    pub system: SystemState,
     pub modal: Option<Modal>,
     pub apps: AppsState,
     /// Set by `Action::ModalConfirm`; drained by the main loop, which
@@ -371,7 +466,7 @@ impl AppState {
             omarchy: false,
             distro_update: None,
             aur_helper,
-            tab: Tab::Installed,
+            tab: Tab::Updates,
             installed: InstalledState {
                 filter: InstalledFilter::All,
                 sort: SortKey::Name,
@@ -398,7 +493,14 @@ impl AppState {
                 aur_updates: Vec::new(),
                 aur_status: AurUpdateStatus::Off,
                 self_update: None,
+                news: Vec::new(),
+                news_status: NewsStatus::Off,
+                pacnew_count: 0,
+                cache_total: 0,
+                cache_reclaimable: 0,
+                cache_keep: 3,
             },
+            system: SystemState::default(),
             modal: None,
             apps: AppsState::default(),
             execute: None,
@@ -553,7 +655,7 @@ impl AppState {
             Tab::Installed => (&self.installed.checked, self.current_entry()),
             Tab::Search => (&self.search.checked, self.current_entry()),
             Tab::Updates => (&self.updates.checked, self.current_entry()),
-            Tab::Apps => return Vec::new(),
+            Tab::Apps | Tab::System => return Vec::new(),
         };
         let current = current.map(|e| e.name.clone()).or_else(|| {
             matches!(self.tab, Tab::Search)
@@ -776,7 +878,7 @@ impl AppState {
                     self.entries.iter().find(|e| e.name == aur.name)
                 }
             }
-            Tab::Apps => None,
+            Tab::Apps | Tab::System => None,
         }
     }
 }
@@ -1403,8 +1505,8 @@ mod tests {
 
     #[test]
     fn tab_cycling_wraps() {
-        assert_eq!(Tab::Updates.next(), Tab::Installed);
-        assert_eq!(Tab::Installed.prev(), Tab::Updates);
+        assert_eq!(Tab::System.next(), Tab::Installed);
+        assert_eq!(Tab::Installed.prev(), Tab::System);
     }
 
     #[test]

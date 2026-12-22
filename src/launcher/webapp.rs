@@ -11,9 +11,10 @@ use crate::config::Config;
 pub struct NewWebapp {
     pub name: String,
     pub url: String,
-    /// `None` triggers the same Google-favicon auto-fetch omarchy's
-    /// own installer uses; `Some` is either a URL or a local path,
-    /// disambiguated by whether it parses as one.
+    /// `None` (or `Some("")`) triggers the same Google-favicon
+    /// auto-fetch omarchy's own installer uses; `Some` is an
+    /// `http(s)://` URL, a local file path, or a bare installed icon
+    /// theme name (e.g. `btop`, `firefox`).
     pub icon: Option<String>,
 }
 
@@ -47,26 +48,44 @@ fn build_entry(new: &NewWebapp, config: &Config) -> anyhow::Result<NewEntry> {
     })
 }
 
+enum IconRequest {
+    Store(icon::IconSource),
+    ThemeName(PathBuf),
+}
+
 /// Best-effort: a failed icon fetch/copy never blocks creating the
 /// webapp itself -- a launcher with no icon is still useful, so the
 /// error is swallowed here rather than propagated.
 fn resolve_icon(name: &str, requested: Option<&str>, app_url: &str) -> Option<PathBuf> {
-    icon::resolve_and_store(name, icon_source(requested, app_url)).ok()
+    match classify_icon(requested, app_url) {
+        IconRequest::Store(source) => icon::resolve_and_store(name, source).ok(),
+        IconRequest::ThemeName(icon_name) => Some(icon_name),
+    }
 }
 
-/// What the user typed into the "Icon" field decides which
-/// `IconSource` to use: nothing (or blank) means auto-fetch a
-/// favicon, an `http(s)://` string is a URL to fetch directly,
-/// anything else is treated as a local file path to copy in.
-fn icon_source(requested: Option<&str>, app_url: &str) -> icon::IconSource {
+/// What the user typed into the "Icon" field decides how to handle it:
+/// nothing (or blank) means auto-fetch a favicon, an `http(s)://`
+/// string is a URL to fetch directly, a path-like string (contains
+/// `/`, starts with `.` or `~`, or exists on disk as a file) is
+/// copied in, and any other bare name is kept as-is for icon-theme
+/// lookup (e.g. `btop`, `firefox`).
+fn classify_icon(requested: Option<&str>, app_url: &str) -> IconRequest {
     match requested {
-        None | Some("") => icon::IconSource::AutoFavicon {
+        None | Some("") => IconRequest::Store(icon::IconSource::AutoFavicon {
             app_url: app_url.to_string(),
-        },
+        }),
         Some(value) if value.starts_with("http://") || value.starts_with("https://") => {
-            icon::IconSource::Url(value.to_string())
+            IconRequest::Store(icon::IconSource::Url(value.to_string()))
         }
-        Some(value) => icon::IconSource::LocalPath(PathBuf::from(value)),
+        Some(value)
+            if value.contains('/')
+                || value.starts_with('.')
+                || value.starts_with('~')
+                || Path::new(value).is_file() =>
+        {
+            IconRequest::Store(icon::IconSource::LocalPath(PathBuf::from(value)))
+        }
+        Some(value) => IconRequest::ThemeName(PathBuf::from(value)),
     }
 }
 
@@ -93,26 +112,38 @@ mod tests {
     }
 
     #[test]
-    fn icon_source_routes_by_what_the_user_typed() {
+    fn classify_icon_routes_by_what_the_user_typed() {
         assert!(
-            matches!(icon_source(Some("https://example.com/icon.png"), "https://app.example.com"), icon::IconSource::Url(u) if u == "https://example.com/icon.png")
+            matches!(classify_icon(Some("https://example.com/icon.png"), "https://app.example.com"), IconRequest::Store(icon::IconSource::Url(u)) if u == "https://example.com/icon.png")
         );
         assert!(matches!(
-            icon_source(
+            classify_icon(
                 Some("http://example.com/icon.png"),
                 "https://app.example.com"
             ),
-            icon::IconSource::Url(_)
+            IconRequest::Store(icon::IconSource::Url(_))
         ));
         assert!(
-            matches!(icon_source(Some("/home/me/icon.png"), "https://app.example.com"), icon::IconSource::LocalPath(p) if p.as_path() == Path::new("/home/me/icon.png"))
+            matches!(classify_icon(Some("/home/me/icon.png"), "https://app.example.com"), IconRequest::Store(icon::IconSource::LocalPath(p)) if p.as_path() == Path::new("/home/me/icon.png"))
         );
         assert!(
-            matches!(icon_source(None, "https://app.example.com"), icon::IconSource::AutoFavicon { app_url } if app_url == "https://app.example.com")
+            matches!(classify_icon(Some("./icon.png"), "https://app.example.com"), IconRequest::Store(icon::IconSource::LocalPath(p)) if p.as_path() == Path::new("./icon.png"))
+        );
+        assert!(
+            matches!(classify_icon(Some("~/icon.png"), "https://app.example.com"), IconRequest::Store(icon::IconSource::LocalPath(p)) if p.as_path() == Path::new("~/icon.png"))
+        );
+        assert!(
+            matches!(classify_icon(Some("firefox"), "https://app.example.com"), IconRequest::ThemeName(p) if p.as_path() == Path::new("firefox"))
+        );
+        assert!(
+            matches!(classify_icon(Some("org.gnome.Terminal"), "https://app.example.com"), IconRequest::ThemeName(p) if p.as_path() == Path::new("org.gnome.Terminal"))
+        );
+        assert!(
+            matches!(classify_icon(None, "https://app.example.com"), IconRequest::Store(icon::IconSource::AutoFavicon { app_url }) if app_url == "https://app.example.com")
         );
         assert!(matches!(
-            icon_source(Some(""), "https://app.example.com"),
-            icon::IconSource::AutoFavicon { .. }
+            classify_icon(Some(""), "https://app.example.com"),
+            IconRequest::Store(icon::IconSource::AutoFavicon { .. })
         ));
     }
 

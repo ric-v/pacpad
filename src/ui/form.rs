@@ -83,7 +83,7 @@ fn render_webapp_form(frame: &mut Frame, area: Rect, f: &crate::app::state::Weba
     render_field(
         frame,
         rows[2],
-        "ICON (URL, PATH, OR BLANK FOR AUTO)",
+        "ICON (URL, PATH, NAME, OR BLANK FOR AUTO)",
         &f.icon,
         f.focus == WebappField::Icon,
     );
@@ -120,7 +120,7 @@ fn render_tui_form(frame: &mut Frame, area: Rect, f: &crate::app::state::TuiForm
     render_field(
         frame,
         rows[3],
-        "ICON PATH (OPTIONAL)",
+        "ICON (URL, PATH, OR NAME, OPTIONAL)",
         &f.icon,
         f.focus == TuiField::Icon,
     );

@@ -90,7 +90,10 @@ pub fn render_body(frame: &mut Frame, area: Rect, state: &AppState) {
     let cols =
         Layout::horizontal([Constraint::Min(10), Constraint::Length(detail_width)]).split(area);
 
-    if state.updates.visible.is_empty() && state.updates.aur_updates.is_empty() {
+    let has_updates = !state.updates.visible.is_empty() || !state.updates.aur_updates.is_empty();
+    let left_area = cols[0];
+
+    if !has_updates {
         let lines = if let Some(ver) = &state.updates.self_update {
             vec![
                 Line::default(),
@@ -160,10 +163,10 @@ pub fn render_body(frame: &mut Frame, area: Rect, state: &AppState) {
         };
         frame.render_widget(
             Paragraph::new(lines).alignment(ratatui::layout::Alignment::Center),
-            cols[0],
+            left_area,
         );
     } else if let Some(ver) = &state.updates.self_update {
-        let rows = Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).split(cols[0]);
+        let rows = Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).split(left_area);
         let banner = Line::from(vec![
             Span::styled(
                 format!(" {} ", super::glyphs::chomper(true)),
@@ -185,9 +188,72 @@ pub fn render_body(frame: &mut Frame, area: Rect, state: &AppState) {
         frame.render_widget(Paragraph::new(banner), rows[0]);
         render_table(frame, rows[1], state);
     } else {
-        render_table(frame, cols[0], state);
+        render_table(frame, left_area, state);
     }
-    detail::render(frame, cols[1], state.current_entry());
+
+    let system_height = 6.min(cols[1].height / 2);
+    if cols[1].height >= 12 {
+        let right =
+            Layout::vertical([Constraint::Min(4), Constraint::Length(system_height)]).split(cols[1]);
+        detail::render(frame, right[0], state.current_entry());
+        render_system_panel(frame, right[1], state);
+    } else {
+        detail::render(frame, cols[1], state.current_entry());
+    }
+}
+
+fn render_system_panel(frame: &mut Frame, area: Rect, state: &AppState) {
+    let faint = Style::default().fg(theme::fg_faint());
+    let sep = Line::styled("─".repeat(area.width as usize), Style::default().fg(theme::border()));
+    let rows = Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).split(area);
+    frame.render_widget(Paragraph::new(sep), rows[0]);
+
+    let orphans = state
+        .entries
+        .iter()
+        .filter(|e| e.is_orphan(&state.required_names))
+        .count();
+    let cache_line = if state.updates.cache_total > 0 {
+        format!(
+            "  cache   {} ({} reclaim)",
+            crate::alpm::cache::format_bytes(state.updates.cache_total),
+            crate::alpm::cache::format_bytes(state.updates.cache_reclaimable),
+        )
+    } else {
+        "  cache   —".to_string()
+    };
+    let pacnew_color = if state.updates.pacnew_count > 0 {
+        theme::amber()
+    } else {
+        theme::fg_dim()
+    };
+    let lines = vec![
+        Line::styled(
+            " SYSTEM",
+            Style::default()
+                .fg(theme::accent())
+                .add_modifier(Modifier::BOLD),
+        ),
+        Line::styled(cache_line, Style::default().fg(theme::fg_dim())),
+        Line::from(vec![
+            Span::styled("  pacnew  ", faint),
+            Span::styled(
+                format!("{}", state.updates.pacnew_count),
+                Style::default().fg(pacnew_color),
+            ),
+            Span::styled("   orphans  ", faint),
+            Span::styled(
+                format!("{orphans}"),
+                Style::default().fg(if orphans > 0 {
+                    theme::amber()
+                } else {
+                    theme::fg_dim()
+                }),
+            ),
+        ]),
+        Line::styled("  C clean cache · cli: downgrade, doctor, bundle", faint),
+    ];
+    frame.render_widget(Paragraph::new(lines), rows[1]);
 }
 
 fn render_table(frame: &mut Frame, area: Rect, state: &AppState) {

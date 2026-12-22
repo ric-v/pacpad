@@ -13,7 +13,9 @@ pub struct NewTuiApp {
     pub command: String,
     pub style: WindowStyle,
     /// Unlike webapps, there's no favicon to auto-fetch for a TUI
-    /// command -- `None` simply means no icon.
+    /// command -- `None` (or `Some("")`) simply means no icon. `Some`
+    /// is an `http(s)://` URL, a local file path, or a bare installed
+    /// icon theme name (e.g. `btop`, `firefox`).
     pub icon: Option<String>,
 }
 
@@ -41,9 +43,14 @@ fn build_entry(new: &NewTuiApp, config: &crate::config::Config) -> anyhow::Resul
     let class = new.style.class();
     let argv = resolved.build_argv(class, &new.command);
     let exec = terminal::exec_line(&argv);
-    let icon_path = new.icon.as_deref().and_then(|path| {
-        icon::resolve_and_store(&new.name, icon::IconSource::LocalPath(PathBuf::from(path))).ok()
-    });
+    let icon_path = new
+        .icon
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .and_then(|value| match classify_icon(value) {
+            IconRequest::Store(source) => icon::resolve_and_store(&new.name, source).ok(),
+            IconRequest::ThemeName(name) => Some(name),
+        });
 
     Ok(NewEntry {
         name: new.name.clone(),
@@ -54,6 +61,30 @@ fn build_entry(new: &NewTuiApp, config: &crate::config::Config) -> anyhow::Resul
         command: Some(new.command.clone()),
         window_class: Some(class.to_string()),
     })
+}
+
+enum IconRequest {
+    Store(icon::IconSource),
+    ThemeName(PathBuf),
+}
+
+/// An `http(s)://` string is fetched directly (e.g. a PNG/SVG URL from
+/// dashboardicons.com, matching `omarchy-tui-install`); a path-like
+/// string (contains `/`, starts with `.` or `~`, or exists on disk as
+/// a file) is copied in; anything else is kept as a bare icon theme
+/// name (e.g. `btop`, `firefox`, `org.gnome.Terminal`).
+fn classify_icon(requested: &str) -> IconRequest {
+    if requested.starts_with("http://") || requested.starts_with("https://") {
+        IconRequest::Store(icon::IconSource::Url(requested.to_string()))
+    } else if requested.contains('/')
+        || requested.starts_with('.')
+        || requested.starts_with('~')
+        || Path::new(requested).is_file()
+    {
+        IconRequest::Store(icon::IconSource::LocalPath(PathBuf::from(requested)))
+    } else {
+        IconRequest::ThemeName(PathBuf::from(requested))
+    }
 }
 
 pub fn remove(path: &Path) -> anyhow::Result<()> {
@@ -76,6 +107,32 @@ mod tests {
             std::env::temp_dir().join(format!("pacpad-tuiapp-test-{label}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn classify_icon_routes_by_what_the_user_typed() {
+        assert!(
+            matches!(classify_icon("https://example.com/icon.svg"), IconRequest::Store(icon::IconSource::Url(u)) if u == "https://example.com/icon.svg")
+        );
+        assert!(matches!(
+            classify_icon("http://example.com/icon.png"),
+            IconRequest::Store(icon::IconSource::Url(_))
+        ));
+        assert!(
+            matches!(classify_icon("/home/me/icon.png"), IconRequest::Store(icon::IconSource::LocalPath(p)) if p.as_path() == Path::new("/home/me/icon.png"))
+        );
+        assert!(
+            matches!(classify_icon("./icon.png"), IconRequest::Store(icon::IconSource::LocalPath(p)) if p.as_path() == Path::new("./icon.png"))
+        );
+        assert!(
+            matches!(classify_icon("~/icon.png"), IconRequest::Store(icon::IconSource::LocalPath(p)) if p.as_path() == Path::new("~/icon.png"))
+        );
+        assert!(
+            matches!(classify_icon("btop"), IconRequest::ThemeName(p) if p.as_path() == Path::new("btop"))
+        );
+        assert!(
+            matches!(classify_icon("org.gnome.Terminal"), IconRequest::ThemeName(p) if p.as_path() == Path::new("org.gnome.Terminal"))
+        );
     }
 
     #[test]

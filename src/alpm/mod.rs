@@ -8,11 +8,15 @@
 //! itself, so a pacman upgrade that bumps its soname or output format
 //! can't break the read path.
 
+pub mod cache;
 pub mod check;
 pub mod conf;
 pub mod desc;
+pub mod hints;
 pub mod index;
 pub mod local;
+pub mod news;
+pub mod pacnew;
 pub mod search;
 pub mod sync;
 pub mod vercmp;

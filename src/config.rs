@@ -54,6 +54,30 @@ pub struct Config {
     /// the overlay is on. By default pacpad runs transactions with
     /// `LC_MESSAGES=C` so it can recognise pacman's prompts.
     pub overlay_english: Option<bool>,
+    /// Privilege escalation command (e.g. `"sudo"` or `"doas"`).
+    /// Defaults to `"sudo"`.
+    #[allow(dead_code)]
+    pub privilege_cmd: Option<String>,
+    /// Extra flags passed to `pacman` for package transactions.
+    #[allow(dead_code)]
+    pub pacman_args: Option<Vec<String>>,
+    /// Extra flags passed to the AUR helper (`yay`, `paru`, ...).
+    #[allow(dead_code)]
+    pub aur_helper_args: Option<Vec<String>>,
+    /// Optional shell command run before a system update.
+    #[allow(dead_code)]
+    pub pre_update: Option<String>,
+    /// Optional shell command run after a system update.
+    #[allow(dead_code)]
+    pub post_update: Option<String>,
+    /// Number of package versions to keep when cleaning the cache
+    /// with `paccache -rk`. Defaults to `3`.
+    pub cache_keep: Option<usize>,
+    /// `false` disables the Arch News check. On by default.
+    pub news_check: Option<bool>,
+    /// Optional keybinding overrides, e.g. `quit = "q"`.
+    #[allow(dead_code)]
+    pub keys: Option<std::collections::BTreeMap<String, String>>,
 }
 
 impl Config {
@@ -66,6 +90,18 @@ impl Config {
             .ok()
             .and_then(|text| toml::from_str(&text).ok())
             .unwrap_or_default()
+    }
+
+    #[allow(dead_code)]
+    pub fn privilege_cmd(&self) -> &str {
+        self.privilege_cmd
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("sudo")
+    }
+
+    pub fn cache_keep(&self) -> usize {
+        self.cache_keep.unwrap_or(3)
     }
 }
 
@@ -165,6 +201,54 @@ mod tests {
         assert_eq!(cfg.omarchy_update, Some(false));
         assert_eq!(cfg.omarchy_theme, Some(false));
         assert_eq!(cfg.omarchy_apps, Some(false));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn parses_advanced_settings() {
+        let dir = std::env::temp_dir().join(format!("pacpad-cfg-adv-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        std::fs::write(
+            &path,
+            r#"
+privilege_cmd = "doas"
+pacman_args = ["--noconfirm", "--color=always"]
+aur_helper_args = ["--nodiff"]
+pre_update = "echo before"
+post_update = "echo after"
+cache_keep = 5
+news_check = false
+
+[keys]
+quit = "q"
+"#,
+        )
+        .unwrap();
+        let cfg = Config::load_from(&path);
+        assert_eq!(cfg.privilege_cmd(), "doas");
+        assert_eq!(
+            cfg.pacman_args.as_deref(),
+            Some(&["--noconfirm".to_string(), "--color=always".to_string()][..])
+        );
+        assert_eq!(
+            cfg.aur_helper_args.as_deref(),
+            Some(&["--nodiff".to_string()][..])
+        );
+        assert_eq!(cfg.pre_update.as_deref(), Some("echo before"));
+        assert_eq!(cfg.post_update.as_deref(), Some("echo after"));
+        assert_eq!(cfg.cache_keep(), 5);
+        assert_eq!(cfg.news_check, Some(false));
+        assert_eq!(
+            cfg.keys.as_ref().and_then(|k| k.get("quit")).map(String::as_str),
+            Some("q")
+        );
+
+        let default_cfg = Config::default();
+        assert_eq!(default_cfg.privilege_cmd(), "sudo");
+        assert_eq!(default_cfg.cache_keep(), 3);
+        assert_eq!(default_cfg.news_check, None);
+
         std::fs::remove_dir_all(&dir).ok();
     }
 }

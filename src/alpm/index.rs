@@ -202,6 +202,26 @@ impl PackageIndex {
         }
         set
     }
+
+    /// Returns the sorted names of installed packages whose `%DEPENDS%`
+    /// list requires `name` (with version comparators stripped).
+    #[allow(dead_code)]
+    pub fn required_by(&self, name: &str) -> Vec<String> {
+        let mut dependents = Vec::new();
+        for e in &self.entries {
+            if let Some(local) = &e.local {
+                if local
+                    .depends
+                    .iter()
+                    .any(|dep| strip_version_constraint(dep) == name)
+                {
+                    dependents.push(e.name.clone());
+                }
+            }
+        }
+        dependents.sort();
+        dependents
+    }
 }
 
 fn strip_version_constraint(dep: &str) -> String {
@@ -309,6 +329,7 @@ mod tests {
             db_path: root.clone(),
             root_dir: PathBuf::from("/"),
             repos: vec!["extra".to_string()],
+            ..Default::default()
         }
     }
 
@@ -435,5 +456,21 @@ mod tests {
         assert_eq!(idx.entries.len(), 4);
 
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn required_by_returns_sorted_installed_dependents() {
+        let idx = load(&cfg()).unwrap();
+
+        let glibc_deps = idx.required_by("glibc");
+        let mut sorted = glibc_deps.clone();
+        sorted.sort();
+        assert_eq!(glibc_deps, sorted);
+        assert!(!glibc_deps.is_empty());
+
+        // Fixture: ripgrep depends on pcre2; htop depends on ncurses.
+        assert_eq!(idx.required_by("pcre2"), vec!["ripgrep"]);
+        assert_eq!(idx.required_by("ncurses"), vec!["htop"]);
+        assert!(idx.required_by("nonexistent-pkg").is_empty());
     }
 }

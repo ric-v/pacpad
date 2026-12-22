@@ -483,6 +483,27 @@ mod tests {
     }
 
     #[test]
+    fn remove_handles_bare_icon_theme_name_without_touching_disk() {
+        let dir = tmp_dir("icon-theme-name");
+        let mut entry = sample("Btop");
+        entry.icon = Some(PathBuf::from("btop"));
+        let path = write(&dir, &entry).unwrap();
+
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("Icon=btop\n"));
+        assert!(text.contains("X-PacPad-Icon=btop\n"));
+
+        let listed = list_managed(&dir);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].icon.as_deref(), Some(Path::new("btop")));
+
+        assert!(remove(&path).is_ok());
+        assert!(!path.exists());
+
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn update_refuses_an_unmanaged_file_and_preserves_it() {
         let dir = tmp_dir("update-guard");
         let path = dir.join("kitty.desktop");

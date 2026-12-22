@@ -17,6 +17,7 @@ mod modal;
 mod running;
 mod search;
 mod splash;
+mod system;
 pub mod theme;
 mod updates;
 
@@ -77,14 +78,25 @@ pub fn render(frame: &mut Frame, state: &AppState) {
     let inner = outer.inner(area);
     frame.render_widget(outer, area);
 
+    let has_news = !state.updates.news.is_empty()
+        || state.updates.news_status != crate::app::state::NewsStatus::Off;
+    let news_height = if !has_news || inner.height < 14 {
+        0
+    } else if inner.height >= 20 {
+        // Divider + header + up to 3 headlines = 5 rows for a readable news panel.
+        (state.updates.news.len().clamp(1, 3) as u16) + 2
+    } else {
+        1
+    };
     let rows = Layout::vertical([
-        Constraint::Length(1), // tabs
-        Constraint::Length(1), // divider
-        Constraint::Length(1), // subheader
-        Constraint::Length(1), // divider (tee where body splits)
-        Constraint::Min(3),    // body
-        Constraint::Length(1), // divider (tee where body splits)
-        Constraint::Length(1), // footer
+        Constraint::Length(1),           // tabs
+        Constraint::Length(1),           // divider
+        Constraint::Length(1),           // subheader
+        Constraint::Length(1),           // divider (tee where body splits)
+        Constraint::Min(3),              // body
+        Constraint::Length(1),           // divider / banner
+        Constraint::Length(news_height), // global bottom-left Arch News panel
+        Constraint::Length(1),           // footer
     ])
     .split(inner);
 
@@ -92,7 +104,7 @@ pub fn render(frame: &mut Frame, state: &AppState) {
 
     let has_split = matches!(
         state.tab,
-        Tab::Installed | Tab::Search | Tab::Apps | Tab::Updates
+        Tab::Installed | Tab::Search | Tab::Apps | Tab::Updates | Tab::System
     );
     let tee_col = if has_split {
         Some(body_detail_width(rows[4].width))
@@ -108,6 +120,7 @@ pub fn render(frame: &mut Frame, state: &AppState) {
         Tab::Search => search::render_subheader(frame, rows[2], state),
         Tab::Apps => apps::render_subheader(frame, rows[2], state),
         Tab::Updates => updates::render_subheader(frame, rows[2], state),
+        Tab::System => system::render_subheader(frame, rows[2], state),
     }
 
     render_divider(frame, rows[3], tee_col_from_start.map(|c| (c, '┬')));
@@ -117,6 +130,7 @@ pub fn render(frame: &mut Frame, state: &AppState) {
         Tab::Search => search::render_body(frame, rows[4], state),
         Tab::Apps => apps::render_body(frame, rows[4], state),
         Tab::Updates => updates::render_body(frame, rows[4], state),
+        Tab::System => system::render_body(frame, rows[4], state),
     }
 
     match result_banner(state) {
@@ -128,7 +142,10 @@ pub fn render(frame: &mut Frame, state: &AppState) {
         }
         None => render_divider(frame, rows[5], tee_col_from_start.map(|c| (c, '┴'))),
     }
-    render_footer(frame, rows[6], state);
+    if news_height > 0 {
+        render_news_strip(frame, rows[6], state);
+    }
+    render_footer(frame, rows[7], state);
 
     if let Some(form) = &state.apps.form {
         form::render(frame, area, form);
@@ -400,73 +417,183 @@ fn render_divider(frame: &mut Frame, area: Rect, tee: Option<(u16, char)>) {
     frame.render_widget(Paragraph::new(divider_line(area.width, tee)), area);
 }
 
+fn render_news_strip(frame: &mut Frame, area: Rect, state: &AppState) {
+    let faint = Style::default().fg(theme::fg_faint());
+    if area.height <= 1 {
+        let line = match state.updates.news_status {
+            crate::app::state::NewsStatus::Loading => Line::from(vec![
+                Span::styled(
+                    " ARCH NEWS ",
+                    Style::default()
+                        .fg(theme::accent())
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::styled("fetching Arch news…", faint),
+            ]),
+            crate::app::state::NewsStatus::Failed => Line::from(vec![
+                Span::styled(
+                    " ARCH NEWS ",
+                    Style::default()
+                        .fg(theme::fg_dim())
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::styled("offline", faint),
+            ]),
+            _ => match state.updates.news.first() {
+                Some(item) => {
+                    let date = item
+                        .pub_date
+                        .split_whitespace()
+                        .take(3)
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    Line::from(vec![
+                        Span::styled(
+                            " ARCH NEWS ",
+                            Style::default()
+                                .fg(theme::accent())
+                                .add_modifier(Modifier::BOLD),
+                        ),
+                        Span::styled(format!("{date} · "), faint),
+                        Span::styled(item.title.clone(), Style::default().fg(theme::fg_dim())),
+                        Span::styled("  [n]", faint),
+                    ])
+                }
+                None => Line::from(vec![
+                    Span::styled(
+                        " ARCH NEWS ",
+                        Style::default()
+                            .fg(theme::accent())
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled("no recent items", faint),
+                ]),
+            },
+        };
+        frame.render_widget(Paragraph::new(line), area);
+        return;
+    }
+
+    let mut lines = vec![Line::from(vec![
+        Span::styled(
+            " ARCH NEWS ",
+            Style::default()
+                .fg(theme::accent())
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::styled("· press n to open latest", faint),
+    ])];
+    let max_items = area.height.saturating_sub(2) as usize;
+    match state.updates.news_status {
+        crate::app::state::NewsStatus::Loading => {
+            lines.push(Line::styled("  fetching archlinux.org/feeds/news/…", faint));
+        }
+        crate::app::state::NewsStatus::Failed => {
+            lines.push(Line::styled("  offline · could not fetch Arch news", faint));
+        }
+        _ if state.updates.news.is_empty() => {
+            lines.push(Line::styled("  no recent items", faint));
+        }
+        _ => {
+            for item in state.updates.news.iter().take(max_items) {
+                let date = item
+                    .pub_date
+                    .split_whitespace()
+                    .take(4)
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                lines.push(Line::from(vec![
+                    Span::styled(format!("  {date:<16} "), faint),
+                    Span::styled(item.title.clone(), Style::default().fg(theme::fg())),
+                ]));
+            }
+        }
+    }
+    let split = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).split(area);
+    frame.render_widget(Paragraph::new(lines), split[0]);
+    render_divider(frame, split[1], None);
+}
+
 fn render_footer(frame: &mut Frame, area: Rect, state: &AppState) {
     let hints: &[(&str, ratatui::style::Color, &str)] = match state.tab {
         Tab::Installed => &[
-            ("↑↓/jk", theme::fg_faint(), "nav"),
-            ("←→/hl", theme::fg_faint(), "filter"),
-            ("space", theme::fg_faint(), "select"),
-            ("i", theme::green(), "install"),
-            ("d", theme::red(), "remove"),
-            ("r", theme::accent(), "reinstall"),
-            ("e", theme::fg_faint(), "explicit"),
-            ("D", theme::fg_faint(), "as dep"),
-            ("u", theme::amber(), "update"),
+            ("jk", theme::fg_faint(), "nav"),
+            ("hl", theme::fg_faint(), "flt"),
+            ("spc", theme::fg_faint(), "sel"),
+            ("i", theme::green(), "inst"),
+            ("d", theme::red(), "rm"),
+            ("r", theme::accent(), "re"),
+            ("e", theme::fg_faint(), "exp"),
+            ("D", theme::fg_faint(), "dep"),
+            ("u", theme::amber(), "upd"),
             ("f", theme::fg_faint(), "files"),
             ("o", theme::fg_faint(), "url"),
-            ("O", theme::red(), "orphans"),
+            ("O", theme::red(), "orph"),
             ("s", theme::fg_faint(), "sort"),
-            ("/", theme::fg_faint(), "search"),
+            ("n", theme::fg_faint(), "news"),
             ("q", theme::fg_faint(), "quit"),
         ],
         Tab::Search => &[
             ("↑↓", theme::fg_faint(), "nav"),
-            ("type", theme::fg_faint(), "to search"),
-            ("space", theme::fg_faint(), "select"),
-            ("enter", theme::green(), "install"),
-            ("esc", theme::fg_faint(), "clear"),
-            ("tab", theme::fg_faint(), "switch"),
+            ("type", theme::fg_faint(), "find"),
+            ("spc", theme::fg_faint(), "sel"),
+            ("↵", theme::green(), "inst"),
+            ("esc", theme::fg_faint(), "clr"),
+            ("tab", theme::fg_faint(), "tab"),
+            ("q", theme::fg_faint(), "quit"),
         ],
         Tab::Apps => &[
-            ("↑↓/jk", theme::fg_faint(), "nav"),
-            ("a", theme::green(), "add webapp"),
-            ("t", theme::green(), "add tui app"),
-            ("enter", theme::accent(), "launch"),
+            ("jk", theme::fg_faint(), "nav"),
+            ("a", theme::green(), "web"),
+            ("t", theme::green(), "tui"),
+            ("↵", theme::accent(), "run"),
             ("e", theme::fg_faint(), "edit"),
-            ("d", theme::red(), "remove"),
-            ("tab", theme::fg_faint(), "switch"),
+            ("d", theme::red(), "rm"),
+            ("n", theme::fg_faint(), "news"),
+            ("tab", theme::fg_faint(), "tab"),
             ("q", theme::fg_faint(), "quit"),
         ],
         Tab::Updates => {
             if state.updates.self_update.is_some() {
                 &[
-                    ("↑↓/jk", theme::fg_faint(), "nav"),
-                    ("space", theme::fg_faint(), "select"),
-                    ("u", theme::green(), "update all"),
-                    ("enter", theme::amber(), "update selected"),
-                    ("P", theme::yellow(), "upgrade pacpad"),
-                    ("r", theme::accent(), "refresh"),
-                    ("o", theme::fg_faint(), "url"),
+                    ("jk", theme::fg_faint(), "nav"),
+                    ("spc", theme::fg_faint(), "sel"),
+                    ("u", theme::green(), "upd"),
+                    ("↵", theme::amber(), "sel-upd"),
+                    ("P", theme::yellow(), "self"),
+                    ("r", theme::accent(), "sync"),
+                    ("C", theme::fg_faint(), "cache"),
+                    ("n", theme::fg_faint(), "news"),
+                    ("tab", theme::fg_faint(), "tab"),
                     ("q", theme::fg_faint(), "quit"),
                 ]
             } else {
                 &[
-                    ("↑↓/jk", theme::fg_faint(), "nav"),
-                    ("space", theme::fg_faint(), "select"),
-                    ("u", theme::green(), "update all"),
-                    ("enter", theme::amber(), "update selected"),
-                    ("r", theme::accent(), "refresh"),
-                    ("o", theme::fg_faint(), "url"),
-                    ("tab", theme::fg_faint(), "switch"),
+                    ("jk", theme::fg_faint(), "nav"),
+                    ("spc", theme::fg_faint(), "sel"),
+                    ("u", theme::green(), "upd"),
+                    ("↵", theme::amber(), "sel-upd"),
+                    ("r", theme::accent(), "sync"),
+                    ("C", theme::fg_faint(), "cache"),
+                    ("n", theme::fg_faint(), "news"),
+                    ("tab", theme::fg_faint(), "tab"),
                     ("q", theme::fg_faint(), "quit"),
                 ]
             }
         }
+        Tab::System => &[
+            ("jk", theme::fg_faint(), "nav"),
+            ("hl", theme::fg_faint(), "sec"),
+            ("↵", theme::green(), "run"),
+            ("C", theme::fg_faint(), "cache"),
+            ("n", theme::fg_faint(), "news"),
+            ("tab", theme::fg_faint(), "tab"),
+            ("q", theme::fg_faint(), "quit"),
+        ],
     };
 
     let mut spans = Vec::new();
-    // Keycaps: every key sits on the same quiet cap, and only the
-    // action keys that change something carry their color, as text.
+    // Compact keycaps so all hints fit comfortably even on narrow terminals.
     for (key, color, label) in hints {
         let key_color = if *color == theme::fg_faint() {
             theme::fg()
@@ -474,14 +601,14 @@ fn render_footer(frame: &mut Frame, area: Rect, state: &AppState) {
             *color
         };
         spans.push(Span::styled(
-            format!(" {key} "),
+            *key,
             Style::default()
                 .bg(theme::border())
                 .fg(key_color)
                 .add_modifier(Modifier::BOLD),
         ));
         spans.push(Span::styled(
-            format!(" {label}  "),
+            format!(" {label} "),
             Style::default().fg(theme::fg_dim()),
         ));
     }

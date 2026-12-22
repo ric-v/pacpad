@@ -7,10 +7,11 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command as OsCommand, ExitCode, Stdio};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use clap::{Parser, Subcommand};
 use crossterm::event::{self, Event, KeyEventKind};
+use serde::Serialize;
 
 use crate::alpm::{self, conf::DEFAULT_CONF_PATH, PacmanConfig};
 use crate::app::state::AppsAction;
@@ -20,6 +21,9 @@ use crate::launcher::entry::ManagedEntry;
 use crate::launcher::terminal::WindowStyle;
 use crate::launcher::{tuiapp, webapp};
 use crate::term::TerminalGuard;
+
+/// Cache TTL for Arch Linux News RSS feed.
+const NEWS_CACHE_TTL: Duration = Duration::from_secs(3600);
 
 #[derive(Parser)]
 #[command(name = "pacpad", version, about = "A terminal app manager for Arch")]
@@ -61,6 +65,10 @@ pub struct Cli {
     /// animated overlay (also `overlay = false` in config.toml).
     #[arg(long, global = true)]
     pub no_overlay: bool,
+
+    /// Emit machine-readable JSON output for supported subcommands.
+    #[arg(long, global = true)]
+    pub json: bool,
 }
 
 #[derive(Subcommand)]
@@ -104,6 +112,70 @@ pub enum Command {
     Desktop {
         #[command(subcommand)]
         action: DesktopCommand,
+    },
+    /// Show recent Arch Linux news items.
+    News {
+        /// Maximum number of items to show.
+        #[arg(long, default_value_t = 5)]
+        limit: usize,
+    },
+    /// Scan /etc for .pacnew and .pacsave configuration files.
+    Pacnew,
+    /// Inspect or clean the pacman package cache.
+    Cache {
+        /// Number of recent versions per package to keep.
+        #[arg(long, default_value_t = 3)]
+        keep: usize,
+        /// Remove older versions with `sudo paccache -rk <keep>`.
+        #[arg(long)]
+        clean: bool,
+    },
+    /// List or install cached older versions of a package.
+    Downgrade {
+        package: String,
+        /// Install the cached archive matching this exact version.
+        #[arg(long)]
+        version: Option<String>,
+    },
+    /// Show which package owns a file (`pacman -Qo <path>`).
+    Owns { path: String },
+    /// Run read-only system health checks.
+    Doctor,
+    /// List or install curated starter package bundles.
+    Bundle {
+        #[command(subcommand)]
+        action: BundleCommand,
+    },
+    /// Export installed packages and pacpad launchers as a TOML manifest.
+    Export {
+        /// Output file path (writes to stdout if omitted).
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+    },
+    /// Diff and install missing items from a TOML manifest.
+    Sync { file: PathBuf },
+    /// Manage pacpad configuration files.
+    Config {
+        #[command(subcommand)]
+        action: ConfigCommand,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum BundleCommand {
+    /// List available curated starter bundles.
+    List,
+    /// Install packages from a curated bundle.
+    Install { id: String },
+}
+
+#[derive(Subcommand)]
+pub enum ConfigCommand {
+    /// Write a commented default config.toml.
+    Init {
+        /// Overwrite an existing config.toml.
+        #[arg(long)]
+        force: bool,
     },
 }
 
@@ -158,7 +230,7 @@ pub enum TuiCommand {
     Add {
         name: String,
         command: String,
-        /// A local path to an icon file.
+        /// A URL or local path to an icon file.
         #[arg(long)]
         icon: Option<String>,
         #[arg(long, conflicts_with = "tile")]
@@ -175,14 +247,32 @@ pub enum TuiCommand {
 pub fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     match cli.command {
         Some(Command::Updates { count }) => {
-            return run_updates(&cli.pacman_conf, count, cli.no_aur)
+            return run_updates(&cli.pacman_conf, count, cli.no_aur, cli.json)
         }
-        Some(Command::Info { package }) => run_info(&cli.pacman_conf, &package)?,
-        Some(Command::List { filter }) => run_list(&cli.pacman_conf, &filter)?,
-        Some(Command::Search { query, all }) => run_search(&cli.pacman_conf, &query, all)?,
+        Some(Command::Info { package }) => run_info(&cli.pacman_conf, &package, cli.json)?,
+        Some(Command::List { filter }) => run_list(&cli.pacman_conf, &filter, cli.json)?,
+        Some(Command::Search { query, all }) => {
+            run_search(&cli.pacman_conf, &query, all, cli.json)?
+        }
         Some(Command::Webapp { action }) => run_webapp_command(action, cli.dry_run)?,
         Some(Command::Tui { action }) => run_tui_command(action, cli.dry_run)?,
         Some(Command::Desktop { action }) => run_desktop_command(action, cli.dry_run)?,
+        Some(Command::News { limit }) => run_news(limit, cli.json)?,
+        Some(Command::Pacnew) => run_pacnew(cli.json)?,
+        Some(Command::Cache { keep, clean }) => {
+            run_cache(&cli.pacman_conf, keep, clean, cli.dry_run, cli.json)?
+        }
+        Some(Command::Downgrade { package, version }) => {
+            run_downgrade(&cli.pacman_conf, &package, version.as_deref(), cli.dry_run, cli.json)?
+        }
+        Some(Command::Owns { path }) => return run_owns(&path),
+        Some(Command::Doctor) => run_doctor(&cli.pacman_conf, cli.json)?,
+        Some(Command::Bundle { action }) => {
+            run_bundle(&cli.pacman_conf, action, cli.dry_run, cli.json)?
+        }
+        Some(Command::Export { output }) => run_export(&cli.pacman_conf, output.as_deref())?,
+        Some(Command::Sync { file }) => run_sync(&cli.pacman_conf, &file, cli.dry_run)?,
+        Some(Command::Config { action }) => run_config_command(action, cli.dry_run)?,
         None => run_tui(
             &cli.pacman_conf,
             TuiFlags {
@@ -202,16 +292,34 @@ fn load_index(pacman_conf: &Path) -> anyhow::Result<alpm::PackageIndex> {
     alpm::load_cached(&cfg, &cache_dir().join("index.bin"))
 }
 
-fn run_updates(pacman_conf: &Path, count_only: bool, no_aur: bool) -> anyhow::Result<ExitCode> {
+#[derive(Serialize)]
+struct UpdateJson {
+    name: String,
+    installed: String,
+    available: String,
+    source: &'static str,
+}
+
+fn run_updates(
+    pacman_conf: &Path,
+    count_only: bool,
+    no_aur: bool,
+    json: bool,
+) -> anyhow::Result<ExitCode> {
     let index = load_index(pacman_conf)?;
 
-    let mut lines: Vec<(String, String)> = index
+    let mut updates: Vec<UpdateJson> = index
         .entries
         .iter()
         .filter(|e| e.has_update())
         .filter_map(|e| {
             let (l, s) = (e.local.as_ref()?, e.sync.as_ref()?);
-            Some((e.name.clone(), format!("{} -> {}", l.version, s.version)))
+            Some(UpdateJson {
+                name: e.name.clone(),
+                installed: l.version.clone(),
+                available: s.version.clone(),
+                source: "repo",
+            })
         })
         .collect();
 
@@ -231,56 +339,95 @@ fn run_updates(pacman_conf: &Path, count_only: bool, no_aur: bool) -> anyhow::Re
             match crate::aur::updates::fetch_updates(&agent, &base, &installed) {
                 Ok(found) => {
                     for u in found {
-                        lines.push((
-                            u.name.clone(),
-                            format!("{} -> {} [aur]", u.installed, u.available),
-                        ));
+                        updates.push(UpdateJson {
+                            name: u.name,
+                            installed: u.installed,
+                            available: u.available,
+                            source: "aur",
+                        });
                     }
                 }
                 Err(e) => eprintln!("warning: AUR update check failed: {e}"),
             }
         }
     }
-    lines.sort_by(|a, b| a.0.cmp(&b.0));
+    updates.sort_by(|a, b| a.name.cmp(&b.name));
 
-    if count_only {
-        println!("{}", lines.len());
+    if json {
+        if count_only {
+            let out = serde_json::json!({ "count": updates.len() });
+            println!("{}", serde_json::to_string_pretty(&out)?);
+        } else {
+            println!("{}", serde_json::to_string_pretty(&updates)?);
+        }
+    } else if count_only {
+        println!("{}", updates.len());
     } else {
-        for (name, change) in &lines {
-            println!("{name} {change}");
+        for u in &updates {
+            if u.source == "aur" {
+                println!("{} {} -> {} [aur]", u.name, u.installed, u.available);
+            } else {
+                println!("{} {} -> {}", u.name, u.installed, u.available);
+            }
         }
     }
-    Ok(if lines.is_empty() {
+    Ok(if updates.is_empty() {
         ExitCode::from(EXIT_NO_UPDATES)
     } else {
         ExitCode::SUCCESS
     })
 }
 
-fn run_list(pacman_conf: &Path, filter: &ListFilter) -> anyhow::Result<()> {
+fn run_list(pacman_conf: &Path, filter: &ListFilter, json: bool) -> anyhow::Result<()> {
     use crate::alpm::InstallReason;
     let index = load_index(pacman_conf)?;
     let required = index.required_names();
-    for e in &index.entries {
-        let keep = if filter.explicit {
-            e.reason() == Some(InstallReason::Explicit)
-        } else if filter.deps {
-            e.reason() == Some(InstallReason::Dependency)
-        } else if filter.foreign {
-            e.is_foreign()
-        } else if filter.orphans {
-            e.is_orphan(&required)
-        } else {
-            e.is_installed()
-        };
-        if keep {
-            println!("{}", e.name);
+    let names: Vec<&str> = index
+        .entries
+        .iter()
+        .filter(|e| {
+            if filter.explicit {
+                e.reason() == Some(InstallReason::Explicit)
+            } else if filter.deps {
+                e.reason() == Some(InstallReason::Dependency)
+            } else if filter.foreign {
+                e.is_foreign()
+            } else if filter.orphans {
+                e.is_orphan(&required)
+            } else {
+                e.is_installed()
+            }
+        })
+        .map(|e| e.name.as_str())
+        .collect();
+
+    if json {
+        println!("{}", serde_json::to_string_pretty(&names)?);
+    } else {
+        for name in names {
+            println!("{name}");
         }
     }
     Ok(())
 }
 
-fn run_info(pacman_conf: &Path, package: &str) -> anyhow::Result<()> {
+#[derive(Serialize)]
+struct PackageInfoJson<'a> {
+    name: &'a str,
+    version: Option<&'a str>,
+    update: Option<&'a str>,
+    repo: Option<&'a str>,
+    description: &'a str,
+    url: Option<&'a str>,
+    installed: bool,
+    foreign: bool,
+    orphan: bool,
+    install_reason: String,
+    installed_size: Option<u64>,
+    download_size: Option<u64>,
+}
+
+fn run_info(pacman_conf: &Path, package: &str, json: bool) -> anyhow::Result<()> {
     use crate::alpm::InstallReason;
     use crate::ui::format_size;
 
@@ -291,13 +438,55 @@ fn run_info(pacman_conf: &Path, package: &str) -> anyhow::Result<()> {
         .find(|e| e.name == package)
         .ok_or_else(|| anyhow::anyhow!("package {package:?} not found"))?;
 
+    let required = index.required_names();
+    let orphan = e.is_orphan(&required);
+    let reason = match e.reason() {
+        None => "not installed".to_string(),
+        Some(InstallReason::Explicit) => "explicitly installed".to_string(),
+        Some(InstallReason::Dependency) if orphan => {
+            "installed as a dependency (orphan: nothing requires it)".to_string()
+        }
+        Some(InstallReason::Dependency) => "installed as a dependency".to_string(),
+    };
+    let url = e
+        .local
+        .as_ref()
+        .and_then(|l| l.url.as_deref())
+        .or_else(|| e.sync.as_ref().and_then(|s| s.url.as_deref()));
+    let update = if e.has_update() {
+        e.sync.as_ref().map(|s| s.version.as_str())
+    } else {
+        None
+    };
+
+    if json {
+        let payload = PackageInfoJson {
+            name: &e.name,
+            version: e.version(),
+            update,
+            repo: e.repo(),
+            description: e.description(),
+            url,
+            installed: e.is_installed(),
+            foreign: e.is_foreign(),
+            orphan,
+            install_reason: reason,
+            installed_size: e
+                .local
+                .as_ref()
+                .map(|l| l.installed_size)
+                .or_else(|| e.sync.as_ref().map(|s| s.installed_size)),
+            download_size: e.sync.as_ref().map(|s| s.download_size),
+        };
+        println!("{}", serde_json::to_string_pretty(&payload)?);
+        return Ok(());
+    }
+
     let field = |label: &str, value: &str| println!("{label:<16}: {value}");
     field("Name", &e.name);
     field("Version", e.version().unwrap_or("?"));
-    if e.has_update() {
-        if let Some(s) = &e.sync {
-            field("Update", &format!("{} available", s.version));
-        }
+    if let Some(new_ver) = update {
+        field("Update", &format!("{new_ver} available"));
     }
     field(
         "Repository",
@@ -308,22 +497,7 @@ fn run_info(pacman_conf: &Path, package: &str) -> anyhow::Result<()> {
         },
     );
     field("Description", e.description());
-    let url = e
-        .local
-        .as_ref()
-        .and_then(|l| l.url.as_deref())
-        .or_else(|| e.sync.as_ref().and_then(|s| s.url.as_deref()))
-        .unwrap_or("-");
-    field("URL", url);
-    let required = index.required_names();
-    let reason = match e.reason() {
-        None => "not installed".to_string(),
-        Some(InstallReason::Explicit) => "explicitly installed".to_string(),
-        Some(InstallReason::Dependency) if e.is_orphan(&required) => {
-            "installed as a dependency (orphan: nothing requires it)".to_string()
-        }
-        Some(InstallReason::Dependency) => "installed as a dependency".to_string(),
-    };
+    field("URL", url.unwrap_or("-"));
     field("Install Reason", &reason);
     if let Some(l) = &e.local {
         field("Installed Size", &format_size(l.installed_size));
@@ -474,6 +648,52 @@ fn run_tui(pacman_conf: &Path, flags: TuiFlags) -> anyhow::Result<()> {
         state.updates.status = app::state::UpdateCheckStatus::Checking;
     }
 
+    // Background system-health & Arch News check for the Updates landing page.
+    let cache_keep = launcher_config.cache_keep();
+    state.updates.cache_keep = cache_keep;
+    let news_enabled = launcher_config.news_check != Some(false);
+    if news_enabled {
+        state.updates.news_status = app::state::NewsStatus::Loading;
+    }
+    let (sys_tx, sys_rx) = std::sync::mpsc::channel();
+    {
+        let cache_path = cache_dir().join("news.json");
+        let pkg_cache_dir = cfg.cache_dir();
+        let db_path = cfg.db_path.clone();
+        std::thread::spawn(move || {
+            let pacnew_files = alpm::pacnew::scan(Path::new("/etc"));
+            let cached = alpm::cache::scan_dir(&pkg_cache_dir);
+            let cache_total = alpm::cache::total_bytes(&cached);
+            let cache_reclaimable =
+                alpm::cache::total_bytes(&alpm::cache::reclaimable(&cached, cache_keep));
+            let checks = crate::diagnostics::run_checks(&db_path);
+            let news = if news_enabled {
+                let ttl = std::time::Duration::from_secs(3600);
+                if let Some(items) = alpm::news::load_cached(&cache_path, ttl) {
+                    Some(Ok(items))
+                } else {
+                    match alpm::news::fetch_latest(5) {
+                        Ok(items) => {
+                            let _ = alpm::news::save_cache(&cache_path, &items);
+                            Some(Ok(items))
+                        }
+                        Err(_) => Some(Err(())),
+                    }
+                }
+            } else {
+                None
+            };
+            let _ = sys_tx.send((
+                pacnew_files,
+                cached,
+                cache_total,
+                cache_reclaimable,
+                checks,
+                news,
+            ));
+        });
+    }
+
     // Foreign packages are checked against the AUR's info endpoint on
     // its own thread too; a slow or unreachable AUR never delays
     // startup or hides repo updates.
@@ -529,6 +749,89 @@ fn run_tui(pacman_conf: &Path, flags: TuiFlags) -> anyhow::Result<()> {
         let refresh_updates = state.updates_refresh;
         if refresh_updates {
             state.updates_refresh = false;
+        }
+
+        if let Ok((pacnew_files, cached, cache_total, cache_reclaimable, checks, news)) =
+            sys_rx.try_recv()
+        {
+            state.updates.pacnew_count = pacnew_files.len();
+            state.updates.cache_total = cache_total;
+            state.updates.cache_reclaimable = cache_reclaimable;
+            state.system.pacnew_files = pacnew_files;
+            state.system.cached_packages = cached;
+            state.system.checks = checks;
+            match news {
+                Some(Ok(items)) => {
+                    state.updates.news = items;
+                    state.updates.news_status = app::state::NewsStatus::Ready;
+                }
+                Some(Err(())) => {
+                    state.updates.news_status = app::state::NewsStatus::Failed;
+                }
+                None => {}
+            }
+        }
+
+        if let Some(sys_action) = state.system.pending_action.take() {
+            match sys_action {
+                app::state::SystemAction::ExportManifest => {
+                    let dest = crate::xdg::config_home().join("pacpad/manifest.toml");
+                    if dry_run {
+                        state.set_last_result(format!(
+                            "[dry-run] would export manifest to {}",
+                            dest.display()
+                        ));
+                    } else {
+                        match run_export(pacman_conf, Some(&dest)) {
+                            Ok(()) => state.set_last_result(format!(
+                                "exported manifest to {}",
+                                dest.display()
+                            )),
+                            Err(e) => state.set_last_result(format!("error exporting: {e}")),
+                        }
+                    }
+                }
+                app::state::SystemAction::InitConfig => {
+                    let dest = crate::xdg::config_home().join("pacpad/config.toml");
+                    if dest.exists() {
+                        state.set_last_result(format!("{} already exists", dest.display()));
+                    } else if dry_run {
+                        state.set_last_result(format!(
+                            "[dry-run] would write {}",
+                            dest.display()
+                        ));
+                    } else {
+                        let res = dest
+                            .parent()
+                            .map(std::fs::create_dir_all)
+                            .transpose()
+                            .and_then(|_| {
+                                std::fs::write(&dest, crate::manifest::default_config_toml())
+                            });
+                        match res {
+                            Ok(()) => {
+                                state.set_last_result(format!("wrote {}", dest.display()))
+                            }
+                            Err(e) => state.set_last_result(format!("error writing config: {e}")),
+                        }
+                    }
+                }
+                app::state::SystemAction::RefreshChecks => {
+                    let pacnew_files = alpm::pacnew::scan(Path::new("/etc"));
+                    let cached = alpm::cache::scan_dir(&cfg.cache_dir());
+                    let cache_total = alpm::cache::total_bytes(&cached);
+                    let cache_reclaimable =
+                        alpm::cache::total_bytes(&alpm::cache::reclaimable(&cached, cache_keep));
+                    let checks = crate::diagnostics::run_checks(&cfg.db_path);
+                    state.updates.pacnew_count = pacnew_files.len();
+                    state.updates.cache_total = cache_total;
+                    state.updates.cache_reclaimable = cache_reclaimable;
+                    state.system.pacnew_files = pacnew_files;
+                    state.system.cached_packages = cached;
+                    state.system.checks = checks;
+                    state.set_last_result("refreshed system checks".to_string());
+                }
+            }
         }
 
         if let Some(worker) = &sync_worker {
@@ -829,11 +1132,42 @@ fn launch_detached(exec: &str) {
         .spawn();
 }
 
-fn run_search(pacman_conf: &Path, query: &str, all: bool) -> anyhow::Result<()> {
+#[derive(Serialize)]
+struct SearchHitJson<'a> {
+    name: &'a str,
+    version: Option<&'a str>,
+    repo: Option<&'a str>,
+    installed: bool,
+    foreign: bool,
+    description: &'a str,
+    matched_description: bool,
+}
+
+fn run_search(pacman_conf: &Path, query: &str, all: bool, json: bool) -> anyhow::Result<()> {
     let index = load_index(pacman_conf)?;
 
     let hits = alpm::search(&index.entries, query);
     let limit = if all { hits.len() } else { 20.min(hits.len()) };
+
+    if json {
+        let items: Vec<SearchHitJson<'_>> = hits[..limit]
+            .iter()
+            .map(|hit| {
+                let e = hit.entry;
+                SearchHitJson {
+                    name: &e.name,
+                    version: e.version(),
+                    repo: e.repo(),
+                    installed: e.is_installed(),
+                    foreign: e.is_foreign(),
+                    description: e.description(),
+                    matched_description: hit.matched_description,
+                }
+            })
+            .collect();
+        println!("{}", serde_json::to_string_pretty(&items)?);
+        return Ok(());
+    }
 
     if hits.is_empty() {
         println!("no matches for {query:?}");
@@ -871,6 +1205,446 @@ fn run_search(pacman_conf: &Path, query: &str, all: bool) -> anyhow::Result<()> 
         counts.total, counts.explicit, counts.dependency, counts.foreign, counts.orphan
     );
 
+    Ok(())
+}
+
+fn run_news(limit: usize, json: bool) -> anyhow::Result<()> {
+    let cache_path = cache_dir().join("news.json");
+    let items = if let Some(mut cached) = alpm::news::load_cached(&cache_path, NEWS_CACHE_TTL) {
+        cached.truncate(limit);
+        cached
+    } else {
+        let fetched = alpm::news::fetch_latest(limit)?;
+        let _ = alpm::news::save_cache(&cache_path, &fetched);
+        fetched
+    };
+
+    if json {
+        println!("{}", serde_json::to_string_pretty(&items)?);
+        return Ok(());
+    }
+
+    if items.is_empty() {
+        println!("(no news items)");
+        return Ok(());
+    }
+    for item in &items {
+        println!("{}", item.title);
+        if !item.pub_date.is_empty() {
+            println!("  {}", item.pub_date);
+        }
+        if !item.link.is_empty() {
+            println!("  {}", item.link);
+        }
+        if !item.summary.is_empty() {
+            println!("  {}", item.summary);
+        }
+        println!();
+    }
+    Ok(())
+}
+
+fn run_pacnew(json: bool) -> anyhow::Result<()> {
+    let files = alpm::pacnew::scan(Path::new(alpm::pacnew::DEFAULT_ROOT));
+    if json {
+        println!("{}", serde_json::to_string_pretty(&files)?);
+        return Ok(());
+    }
+    if files.is_empty() {
+        println!("no .pacnew or .pacsave files found");
+        return Ok(());
+    }
+    for f in &files {
+        let tag = match f.kind {
+            alpm::pacnew::PacnewKind::Pacnew => "pacnew",
+            alpm::pacnew::PacnewKind::Pacsave => "pacsave",
+        };
+        println!("[{tag}] {} (original: {})", f.path.display(), f.original.display());
+    }
+    Ok(())
+}
+
+#[derive(Serialize)]
+struct CacheReportJson {
+    cache_dir: PathBuf,
+    total_packages: usize,
+    total_bytes: u64,
+    keep: usize,
+    reclaimable_packages: usize,
+    reclaimable_bytes: u64,
+}
+
+fn run_cache(
+    pacman_conf: &Path,
+    keep: usize,
+    clean: bool,
+    dry_run: bool,
+    json: bool,
+) -> anyhow::Result<()> {
+    let cfg = PacmanConfig::load(pacman_conf)?;
+    let dir = cfg.cache_dir();
+    let packages = alpm::cache::scan_dir(&dir);
+    let total = alpm::cache::total_bytes(&packages);
+    let old = alpm::cache::reclaimable(&packages, keep);
+    let reclaimable = alpm::cache::total_bytes(&old);
+
+    if json {
+        let report = CacheReportJson {
+            cache_dir: dir.clone(),
+            total_packages: packages.len(),
+            total_bytes: total,
+            keep,
+            reclaimable_packages: old.len(),
+            reclaimable_bytes: reclaimable,
+        };
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        println!("Cache dir   : {}", dir.display());
+        println!(
+            "Total       : {} ({} archives)",
+            alpm::cache::format_bytes(total),
+            packages.len()
+        );
+        println!(
+            "Reclaimable : {} ({} archives, keeping {keep})",
+            alpm::cache::format_bytes(reclaimable),
+            old.len()
+        );
+    }
+
+    if clean {
+        let keep_str = keep.to_string();
+        if dry_run {
+            println!("[dry-run] would run: sudo paccache -rk {keep_str}");
+        } else {
+            let status = OsCommand::new("sudo")
+                .args(["paccache", "-rk", &keep_str])
+                .status()?;
+            if !status.success() {
+                anyhow::bail!("paccache exited with {status}");
+            }
+        }
+    }
+    Ok(())
+}
+
+fn run_downgrade(
+    pacman_conf: &Path,
+    package: &str,
+    version: Option<&str>,
+    dry_run: bool,
+    json: bool,
+) -> anyhow::Result<()> {
+    let cfg = PacmanConfig::load(pacman_conf)?;
+    let dir = cfg.cache_dir();
+    let packages = alpm::cache::scan_dir(&dir);
+    let versions = alpm::cache::versions_for(&packages, package);
+
+    if let Some(target_ver) = version {
+        let pkg = versions
+            .iter()
+            .find(|p| p.version == target_ver)
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "no cached version {target_ver:?} for {package:?} in {}",
+                    dir.display()
+                )
+            })?;
+        if dry_run {
+            println!("[dry-run] would run: sudo pacman -U {}", pkg.path.display());
+            return Ok(());
+        }
+        let status = OsCommand::new("sudo")
+            .args(["pacman", "-U"])
+            .arg(&pkg.path)
+            .status()?;
+        if !status.success() {
+            anyhow::bail!("pacman -U exited with {status}");
+        }
+        return Ok(());
+    }
+
+    if json {
+        println!("{}", serde_json::to_string_pretty(&versions)?);
+        return Ok(());
+    }
+    if versions.is_empty() {
+        println!("no cached versions for {package:?} in {}", dir.display());
+        return Ok(());
+    }
+    println!("Cached versions for {package}:");
+    for p in versions {
+        println!(
+            "  {:<20} {:>10}  {}",
+            p.version,
+            alpm::cache::format_bytes(p.size),
+            p.path.display()
+        );
+    }
+    Ok(())
+}
+
+fn run_owns(path: &str) -> anyhow::Result<ExitCode> {
+    let output = OsCommand::new("pacman").args(["-Qo", path]).output()?;
+    if !output.stdout.is_empty() {
+        print!("{}", String::from_utf8_lossy(&output.stdout));
+    }
+    if !output.stderr.is_empty() {
+        eprint!("{}", String::from_utf8_lossy(&output.stderr));
+    }
+    let code = output.status.code().unwrap_or(1) as u8;
+    Ok(ExitCode::from(code))
+}
+
+fn run_doctor(pacman_conf: &Path, json: bool) -> anyhow::Result<()> {
+    let cfg = PacmanConfig::load(pacman_conf)?;
+    let results = crate::diagnostics::run_checks(&cfg.db_path);
+    if json {
+        println!("{}", serde_json::to_string_pretty(&results)?);
+        return Ok(());
+    }
+    for r in &results {
+        let status = if r.ok { "OK" } else { "WARN" };
+        println!("[{status:<4}] {}: {}", r.name, r.detail);
+        if let Some(hint) = &r.hint {
+            println!("       hint: {hint}");
+        }
+    }
+    Ok(())
+}
+
+#[derive(Serialize)]
+struct BundleJson {
+    id: &'static str,
+    name: &'static str,
+    description: &'static str,
+    packages: &'static [&'static str],
+}
+
+fn run_bundle(
+    pacman_conf: &Path,
+    action: BundleCommand,
+    dry_run: bool,
+    json: bool,
+) -> anyhow::Result<()> {
+    match action {
+        BundleCommand::List => {
+            let bundles = crate::bundles::all();
+            if json {
+                let payload: Vec<BundleJson> = bundles
+                    .iter()
+                    .map(|b| BundleJson {
+                        id: b.id,
+                        name: b.name,
+                        description: b.description,
+                        packages: b.packages,
+                    })
+                    .collect();
+                println!("{}", serde_json::to_string_pretty(&payload)?);
+            } else {
+                for b in bundles {
+                    println!("{:<18} {} -- {}", b.id, b.name, b.description);
+                    println!("                   {}", b.packages.join(" "));
+                }
+            }
+        }
+        BundleCommand::Install { id } => {
+            let bundle = crate::bundles::find(&id)
+                .ok_or_else(|| anyhow::anyhow!("unknown bundle {id:?}"))?;
+            let index = load_index(pacman_conf)?;
+            let mut available = Vec::new();
+            let mut missing = Vec::new();
+            for &pkg in bundle.packages {
+                if index.entries.iter().any(|e| e.name == pkg && e.sync.is_some()) {
+                    available.push(pkg);
+                } else {
+                    missing.push(pkg);
+                }
+            }
+            if !missing.is_empty() {
+                eprintln!(
+                    "warning: skipping package(s) not in sync repos: {}",
+                    missing.join(", ")
+                );
+            }
+            if available.is_empty() {
+                anyhow::bail!("no packages from bundle {id:?} are available in configured repos");
+            }
+            if dry_run {
+                println!(
+                    "[dry-run] would run: sudo pacman -S --needed {}",
+                    available.join(" ")
+                );
+                return Ok(());
+            }
+            let status = OsCommand::new("sudo")
+                .args(["pacman", "-S", "--needed"])
+                .args(&available)
+                .status()?;
+            if !status.success() {
+                anyhow::bail!("pacman -S exited with {status}");
+            }
+        }
+    }
+    Ok(())
+}
+
+fn run_export(pacman_conf: &Path, output: Option<&Path>) -> anyhow::Result<()> {
+    use crate::alpm::InstallReason;
+    use crate::manifest::{Manifest, ManifestTuiApp, ManifestWebapp};
+
+    let index = load_index(pacman_conf)?;
+    let mut packages: Vec<String> = index
+        .entries
+        .iter()
+        .filter(|e| e.reason() == Some(InstallReason::Explicit) && !e.is_foreign())
+        .map(|e| e.name.clone())
+        .collect();
+    packages.sort();
+
+    let mut foreign: Vec<String> = index
+        .entries
+        .iter()
+        .filter(|e| e.is_foreign())
+        .map(|e| e.name.clone())
+        .collect();
+    foreign.sort();
+
+    let apps_dir = crate::xdg::applications_dir();
+    let webapps = webapp::list(&apps_dir)
+        .into_iter()
+        .filter_map(|e| {
+            Some(ManifestWebapp {
+                name: e.name,
+                url: e.url?,
+                icon: e.icon.map(|p| p.display().to_string()),
+            })
+        })
+        .collect();
+    let tuiapps = tuiapp::list(&apps_dir)
+        .into_iter()
+        .filter_map(|e| {
+            Some(ManifestTuiApp {
+                name: e.name,
+                command: e.command?,
+                style: "float".to_string(),
+                icon: e.icon.map(|p| p.display().to_string()),
+            })
+        })
+        .collect();
+
+    let manifest = Manifest {
+        packages,
+        foreign,
+        webapps,
+        tuiapps,
+    };
+
+    if let Some(path) = output {
+        manifest.save(path)?;
+        println!("exported {}", path.display());
+    } else {
+        print!("{}", manifest.to_toml()?);
+    }
+    Ok(())
+}
+
+fn run_sync(pacman_conf: &Path, file: &Path, dry_run: bool) -> anyhow::Result<()> {
+    let manifest = crate::manifest::Manifest::load(file)?;
+    let index = load_index(pacman_conf)?;
+    let installed_names: Vec<String> = index
+        .entries
+        .iter()
+        .filter(|e| e.is_installed())
+        .map(|e| e.name.clone())
+        .collect();
+    let apps_dir = crate::xdg::applications_dir();
+    let existing_webapps: Vec<String> = webapp::list(&apps_dir)
+        .into_iter()
+        .map(|e| e.name)
+        .collect();
+    let existing_tuiapps: Vec<String> = tuiapp::list(&apps_dir)
+        .into_iter()
+        .map(|e| e.name)
+        .collect();
+
+    let diff = crate::manifest::diff(&manifest, &installed_names, &existing_webapps, &existing_tuiapps);
+    println!(
+        "Missing: {} repo, {} foreign, {} webapp, {} tui app",
+        diff.missing_repo.len(),
+        diff.missing_foreign.len(),
+        diff.missing_webapps.len(),
+        diff.missing_tuiapps.len()
+    );
+
+    if !diff.missing_repo.is_empty() {
+        println!("  repo    : {}", diff.missing_repo.join(" "));
+        if dry_run {
+            println!(
+                "[dry-run] would run: sudo pacman -S --needed {}",
+                diff.missing_repo.join(" ")
+            );
+        } else {
+            let status = OsCommand::new("sudo")
+                .args(["pacman", "-S", "--needed"])
+                .args(&diff.missing_repo)
+                .status()?;
+            if !status.success() {
+                anyhow::bail!("pacman -S exited with {status}");
+            }
+        }
+    }
+
+    if !diff.missing_foreign.is_empty() {
+        println!("  foreign : {}", diff.missing_foreign.join(" "));
+        let config = Config::load();
+        if let Some(helper) = crate::aur::helper::detect(&config) {
+            if dry_run {
+                println!(
+                    "[dry-run] would run: {helper} -S --needed {}",
+                    diff.missing_foreign.join(" ")
+                );
+            } else {
+                let status = OsCommand::new(&helper)
+                    .args(["-S", "--needed"])
+                    .args(&diff.missing_foreign)
+                    .status()?;
+                if !status.success() {
+                    anyhow::bail!("{helper} -S exited with {status}");
+                }
+            }
+        } else {
+            eprintln!("warning: no AUR helper detected; skipping foreign packages");
+        }
+    }
+
+    for app in &diff.missing_webapps {
+        println!("  webapp  : {} ({})", app.name, app.url);
+    }
+    for app in &diff.missing_tuiapps {
+        println!("  tui     : {} ({})", app.name, app.command);
+    }
+    Ok(())
+}
+
+fn run_config_command(action: ConfigCommand, dry_run: bool) -> anyhow::Result<()> {
+    match action {
+        ConfigCommand::Init { force } => {
+            let path = crate::xdg::config_home().join("pacpad").join("config.toml");
+            if path.exists() && !force {
+                anyhow::bail!("{} already exists (pass --force to overwrite)", path.display());
+            }
+            if dry_run {
+                println!("[dry-run] would write {}", path.display());
+                return Ok(());
+            }
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::write(&path, crate::manifest::default_config_toml())?;
+            println!("wrote {}", path.display());
+        }
+    }
     Ok(())
 }
 

@@ -96,6 +96,19 @@ pub enum Action {
     ListFiles {
         package: String,
     },
+    /// Installs a local package archive with `pacman -U <archive>`.
+    Downgrade {
+        archive: String,
+    },
+    /// Cleans the pacman package cache with `paccache -rk <keep>`.
+    CleanCache {
+        keep: usize,
+    },
+    /// Queries which package owns `path` with `pacman -Qo <path>`.
+    #[allow(dead_code)]
+    Owns {
+        path: String,
+    },
     OpenUrl {
         url: String,
     },
@@ -122,6 +135,9 @@ impl Action {
             | Action::AurUpgrade { packages } => packages,
             Action::UpdateSystem
             | Action::ListFiles { .. }
+            | Action::Downgrade { .. }
+            | Action::CleanCache { .. }
+            | Action::Owns { .. }
             | Action::OpenUrl { .. }
             | Action::SelfUpdate { .. } => &[],
         }
@@ -138,54 +154,99 @@ impl Action {
 /// than detected here: detection is Phase 5's job (`aur::helper`);
 /// this function only ever branches on the `Option` it's given.
 pub fn plan(action: &Action, aur_helper: Option<&str>) -> PlannedCommand {
+    plan_with_opts(action, aur_helper, "sudo", &[], &[])
+}
+
+/// Like [`plan`], but allows overriding the privilege escalation
+/// command (`"sudo"`, `"doas"`, ...) and appending extra arguments for
+/// `pacman` or the AUR helper.
+pub fn plan_with_opts(
+    action: &Action,
+    aur_helper: Option<&str>,
+    privilege_cmd: &str,
+    pacman_args: &[String],
+    aur_helper_args: &[String],
+) -> PlannedCommand {
     match action {
         Action::Install { packages } => match aur_helper {
-            Some(helper) => PlannedCommand::new(helper, args_with("-S", packages)),
-            None => PlannedCommand::new("sudo", prefixed_args("pacman", "-S", packages)),
+            Some(helper) => PlannedCommand::new(helper, args_with("-S", aur_helper_args, packages)),
+            None => PlannedCommand::new(
+                privilege_cmd,
+                prefixed_args("pacman", "-S", pacman_args, packages),
+            ),
         },
         Action::Remove {
             packages,
             recursive,
         } => {
             let flag = if *recursive { "-Rns" } else { "-R" };
-            PlannedCommand::new("sudo", prefixed_args("pacman", flag, packages))
+            PlannedCommand::new(
+                privilege_cmd,
+                prefixed_args("pacman", flag, pacman_args, packages),
+            )
         }
-        Action::RemoveOrphans { packages } => {
-            PlannedCommand::new("sudo", prefixed_args("pacman", "-Rns", packages))
-        }
+        Action::RemoveOrphans { packages } => PlannedCommand::new(
+            privilege_cmd,
+            prefixed_args("pacman", "-Rns", pacman_args, packages),
+        ),
         Action::Reinstall { packages } => match aur_helper {
-            Some(helper) => PlannedCommand::new(helper, args_with("-S", packages)),
-            None => PlannedCommand::new("sudo", prefixed_args("pacman", "-S", packages)),
+            Some(helper) => PlannedCommand::new(helper, args_with("-S", aur_helper_args, packages)),
+            None => PlannedCommand::new(
+                privilege_cmd,
+                prefixed_args("pacman", "-S", pacman_args, packages),
+            ),
         },
         Action::MarkExplicit { packages } => PlannedCommand::new(
-            "sudo",
-            prefixed_args_2("pacman", "-D", "--asexplicit", packages),
+            privilege_cmd,
+            prefixed_args_2("pacman", "-D", "--asexplicit", pacman_args, packages),
         ),
         Action::MarkDependency { packages } => PlannedCommand::new(
-            "sudo",
-            prefixed_args_2("pacman", "-D", "--asdeps", packages),
+            privilege_cmd,
+            prefixed_args_2("pacman", "-D", "--asdeps", pacman_args, packages),
         ),
         Action::UpdateSystem => match aur_helper {
-            Some(helper) => PlannedCommand::new(helper, vec!["-Syu".to_string()]),
-            None => PlannedCommand::new("sudo", vec!["pacman".to_string(), "-Syu".to_string()]),
+            Some(helper) => {
+                let mut args = vec!["-Syu".to_string()];
+                args.extend(aur_helper_args.iter().cloned());
+                PlannedCommand::new(helper, args)
+            }
+            None => {
+                let mut args = vec!["pacman".to_string(), "-Syu".to_string()];
+                args.extend(pacman_args.iter().cloned());
+                PlannedCommand::new(privilege_cmd, args)
+            }
         },
         Action::Upgrade { packages } => PlannedCommand::new(
-            "sudo",
-            prefixed_args_2("pacman", "-S", "--needed", packages),
+            privilege_cmd,
+            prefixed_args_2("pacman", "-S", "--needed", pacman_args, packages),
         ),
         Action::AurUpgrade { packages } => match aur_helper {
             Some(helper) => {
                 let mut args = vec!["-S".to_string(), "--needed".to_string()];
+                args.extend(aur_helper_args.iter().cloned());
                 args.extend(packages.iter().cloned());
                 PlannedCommand::new(helper, args)
             }
             None => PlannedCommand::new(
-                "sudo",
-                prefixed_args_2("pacman", "-S", "--needed", packages),
+                privilege_cmd,
+                prefixed_args_2("pacman", "-S", "--needed", pacman_args, packages),
             ),
         },
         Action::ListFiles { package } => {
             PlannedCommand::new("pacman", vec!["-Ql".to_string(), package.clone()])
+        }
+        Action::Downgrade { archive } => {
+            let mut args = vec!["pacman".to_string(), "-U".to_string()];
+            args.extend(pacman_args.iter().cloned());
+            args.push(archive.clone());
+            PlannedCommand::new(privilege_cmd, args)
+        }
+        Action::CleanCache { keep } => PlannedCommand::new(
+            privilege_cmd,
+            vec!["paccache".to_string(), "-rk".to_string(), keep.to_string()],
+        ),
+        Action::Owns { path } => {
+            PlannedCommand::new("pacman", vec!["-Qo".to_string(), path.clone()])
         }
         Action::OpenUrl { url } => PlannedCommand::new("xdg-open", vec![url.clone()]),
         Action::SelfUpdate { version, mode } => {
@@ -233,7 +294,7 @@ pub fn wants_overlay(cmd: &PlannedCommand) -> bool {
     if cmd.program == "xdg-open" || cmd.program == "bash" {
         return false;
     }
-    !cmd.args.iter().any(|a| a == "-Ql")
+    !cmd.args.iter().any(|a| a == "-Ql" || a == "-Qo")
 }
 
 /// What the overlay calls a run: "Installing 2 packages",
@@ -266,6 +327,12 @@ pub fn overlay_label(cmd: &PlannedCommand) -> String {
     if distro_updater || cmd.args.is_empty() || flag.starts_with("-Syu") || flag == "-Su" {
         return "Updating the system".to_string();
     }
+    if cmd.program == "paccache" || cmd.args.iter().any(|a| a == "paccache") {
+        return "Cleaning package cache".to_string();
+    }
+    if flag == "-U" {
+        return "Downgrading package".to_string();
+    }
     if flag.starts_with("-R") {
         return n("Removing");
     }
@@ -281,20 +348,34 @@ pub fn overlay_label(cmd: &PlannedCommand) -> String {
     cmd.display.clone()
 }
 
-fn args_with(flag: &str, packages: &[String]) -> Vec<String> {
+fn args_with(flag: &str, extra: &[String], packages: &[String]) -> Vec<String> {
     let mut args = vec![flag.to_string()];
+    args.extend(extra.iter().cloned());
     args.extend(packages.iter().cloned());
     args
 }
 
-fn prefixed_args(program: &str, flag: &str, packages: &[String]) -> Vec<String> {
+fn prefixed_args(
+    program: &str,
+    flag: &str,
+    extra: &[String],
+    packages: &[String],
+) -> Vec<String> {
     let mut args = vec![program.to_string(), flag.to_string()];
+    args.extend(extra.iter().cloned());
     args.extend(packages.iter().cloned());
     args
 }
 
-fn prefixed_args_2(program: &str, flag1: &str, flag2: &str, packages: &[String]) -> Vec<String> {
+fn prefixed_args_2(
+    program: &str,
+    flag1: &str,
+    flag2: &str,
+    extra: &[String],
+    packages: &[String],
+) -> Vec<String> {
     let mut args = vec![program.to_string(), flag1.to_string(), flag2.to_string()];
+    args.extend(extra.iter().cloned());
     args.extend(packages.iter().cloned());
     args
 }
@@ -611,5 +692,101 @@ mod tests {
             None,
         );
         assert!(git.display.contains(" --git"));
+    }
+
+    #[test]
+    fn downgrade_plans_pacman_u_with_sudo() {
+        let action = Action::Downgrade {
+            archive: "/var/cache/pacman/pkg/ripgrep-14.0.0-1-x86_64.pkg.tar.zst".into(),
+        };
+        let cmd = plan(&action, None);
+        assert_eq!(cmd.program, "sudo");
+        assert_eq!(
+            cmd.args,
+            vec![
+                "pacman",
+                "-U",
+                "/var/cache/pacman/pkg/ripgrep-14.0.0-1-x86_64.pkg.tar.zst"
+            ]
+        );
+        assert!(action.packages().is_empty());
+        assert!(!action.is_destructive_removal());
+        assert!(wants_overlay(&cmd));
+        assert_eq!(overlay_label(&cmd), "Downgrading package");
+    }
+
+    #[test]
+    fn clean_cache_plans_paccache_rk() {
+        let action = Action::CleanCache { keep: 2 };
+        let cmd = plan(&action, None);
+        assert_eq!(cmd.program, "sudo");
+        assert_eq!(cmd.args, vec!["paccache", "-rk", "2"]);
+        assert_eq!(cmd.display, "sudo paccache -rk 2");
+        assert!(action.packages().is_empty());
+        assert!(!action.is_destructive_removal());
+        assert!(wants_overlay(&cmd));
+        assert_eq!(overlay_label(&cmd), "Cleaning package cache");
+    }
+
+    #[test]
+    fn owns_runs_without_sudo_and_skips_overlay() {
+        let action = Action::Owns {
+            path: "/usr/bin/rg".into(),
+        };
+        let cmd = plan(&action, None);
+        assert_eq!(cmd.program, "pacman");
+        assert_eq!(cmd.args, vec!["-Qo", "/usr/bin/rg"]);
+        assert_eq!(cmd.display, "pacman -Qo /usr/bin/rg");
+        assert!(action.packages().is_empty());
+        assert!(!action.is_destructive_removal());
+        assert!(!wants_overlay(&cmd));
+    }
+
+    #[test]
+    fn plan_with_opts_applies_privilege_and_extra_args() {
+        let pac_args = pkgs(&["--noconfirm", "--color=always"]);
+        let aur_args = pkgs(&["--nodiff"]);
+
+        let install_cmd = plan_with_opts(
+            &Action::Install {
+                packages: pkgs(&["ripgrep"]),
+            },
+            None,
+            "doas",
+            &pac_args,
+            &aur_args,
+        );
+        assert_eq!(install_cmd.program, "doas");
+        assert_eq!(
+            install_cmd.args,
+            vec!["pacman", "-S", "--noconfirm", "--color=always", "ripgrep"]
+        );
+
+        let aur_cmd = plan_with_opts(
+            &Action::UpdateSystem,
+            Some("paru"),
+            "doas",
+            &pac_args,
+            &aur_args,
+        );
+        assert_eq!(aur_cmd.program, "paru");
+        assert_eq!(aur_cmd.args, vec!["-Syu", "--nodiff"]);
+
+        let cache_cmd =
+            plan_with_opts(&Action::CleanCache { keep: 3 }, None, "doas", &pac_args, &aur_args);
+        assert_eq!(cache_cmd.program, "doas");
+        assert_eq!(cache_cmd.args, vec!["paccache", "-rk", "3"]);
+
+        let owns_cmd = plan_with_opts(
+            &Action::Owns {
+                path: "/usr/bin/rg".into(),
+            },
+            None,
+            "doas",
+            &pac_args,
+            &aur_args,
+        );
+        assert_eq!(owns_cmd.program, "pacman");
+        assert_eq!(owns_cmd.args, vec!["-Qo", "/usr/bin/rg"]);
     }
 }

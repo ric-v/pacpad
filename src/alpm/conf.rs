@@ -23,6 +23,7 @@ use std::path::{Path, PathBuf};
 pub const DEFAULT_CONF_PATH: &str = "/etc/pacman.conf";
 const DEFAULT_DB_PATH: &str = "/var/lib/pacman/";
 const DEFAULT_ROOT_DIR: &str = "/";
+const DEFAULT_CACHE_DIR: &str = "/var/cache/pacman/pkg/";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PacmanConfig {
@@ -31,6 +32,9 @@ pub struct PacmanConfig {
     /// Repo names in the order they appear in the config (Include
     /// expansions included), deduplicated by first occurrence.
     pub repos: Vec<String>,
+    pub ignore_pkg: Vec<String>,
+    pub ignore_group: Vec<String>,
+    pub cache_dirs: Vec<PathBuf>,
 }
 
 impl Default for PacmanConfig {
@@ -39,6 +43,9 @@ impl Default for PacmanConfig {
             db_path: PathBuf::from(DEFAULT_DB_PATH),
             root_dir: PathBuf::from(DEFAULT_ROOT_DIR),
             repos: Vec::new(),
+            ignore_pkg: Vec::new(),
+            ignore_group: Vec::new(),
+            cache_dirs: Vec::new(),
         }
     }
 }
@@ -50,6 +57,26 @@ impl PacmanConfig {
 
     pub fn sync_db_dir(&self) -> PathBuf {
         self.db_path.join("sync")
+    }
+
+    pub fn cache_dir(&self) -> PathBuf {
+        self.cache_dirs
+            .first()
+            .cloned()
+            .unwrap_or_else(|| PathBuf::from(DEFAULT_CACHE_DIR))
+    }
+
+    /// Returns `true` if `name` matches any `IgnorePkg` pattern or any
+    /// group in `groups` matches any `IgnoreGroup` pattern. Supports
+    /// exact matches and `*` wildcards.
+    #[allow(dead_code)]
+    pub fn is_ignored(&self, name: &str, groups: &[String]) -> bool {
+        if self.ignore_pkg.iter().any(|p| glob_match(p, name)) {
+            return true;
+        }
+        groups
+            .iter()
+            .any(|g| self.ignore_group.iter().any(|p| glob_match(p, g)))
     }
 
     /// Reads and parses the config at `path`, following `Include`
@@ -66,6 +93,9 @@ impl PacmanConfig {
         let mut db_path = None;
         let mut root_dir = None;
         let mut repos: Vec<String> = Vec::new();
+        let mut ignore_pkg: Vec<String> = Vec::new();
+        let mut ignore_group: Vec<String> = Vec::new();
+        let mut cache_dirs: Vec<PathBuf> = Vec::new();
         let mut in_options = true;
 
         parse_into(
@@ -74,6 +104,9 @@ impl PacmanConfig {
             &mut db_path,
             &mut root_dir,
             &mut repos,
+            &mut ignore_pkg,
+            &mut ignore_group,
+            &mut cache_dirs,
             0,
         );
 
@@ -81,6 +114,9 @@ impl PacmanConfig {
             db_path: db_path.unwrap_or_else(|| PathBuf::from(DEFAULT_DB_PATH)),
             root_dir: root_dir.unwrap_or_else(|| PathBuf::from(DEFAULT_ROOT_DIR)),
             repos,
+            ignore_pkg,
+            ignore_group,
+            cache_dirs,
         }
     }
 }
@@ -89,12 +125,16 @@ impl PacmanConfig {
 /// a chain, must not hang the parser.
 const MAX_INCLUDE_DEPTH: u8 = 8;
 
+#[allow(clippy::too_many_arguments)]
 fn parse_into(
     text: &str,
     in_options: &mut bool,
     db_path: &mut Option<PathBuf>,
     root_dir: &mut Option<PathBuf>,
     repos: &mut Vec<String>,
+    ignore_pkg: &mut Vec<String>,
+    ignore_group: &mut Vec<String>,
+    cache_dirs: &mut Vec<PathBuf>,
     depth: u8,
 ) {
     for raw_line in text.lines() {
@@ -118,12 +158,31 @@ fn parse_into(
         match key {
             "DBPath" if *in_options => *db_path = Some(PathBuf::from(value)),
             "RootDir" if *in_options => *root_dir = Some(PathBuf::from(value)),
+            "IgnorePkg" if *in_options => {
+                ignore_pkg.extend(value.split_whitespace().map(str::to_string));
+            }
+            "IgnoreGroup" if *in_options => {
+                ignore_group.extend(value.split_whitespace().map(str::to_string));
+            }
+            "CacheDir" if *in_options => {
+                cache_dirs.extend(value.split_whitespace().map(PathBuf::from));
+            }
             "Include" => {
                 if depth >= MAX_INCLUDE_DEPTH {
                     continue;
                 }
                 if let Ok(included) = fs::read_to_string(value) {
-                    parse_into(&included, in_options, db_path, root_dir, repos, depth + 1);
+                    parse_into(
+                        &included,
+                        in_options,
+                        db_path,
+                        root_dir,
+                        repos,
+                        ignore_pkg,
+                        ignore_group,
+                        cache_dirs,
+                        depth + 1,
+                    );
                 }
                 // Unreadable include (mirrorlist not yet fetched, path
                 // doesn't exist): silently skipped, matching pacman's
@@ -132,6 +191,42 @@ fn parse_into(
             _ => {}
         }
     }
+}
+
+#[allow(dead_code)]
+fn glob_match(pattern: &str, text: &str) -> bool {
+    let parts: Vec<&str> = pattern.split('*').collect();
+    if parts.len() == 1 {
+        return pattern == text;
+    }
+
+    let mut rest = text;
+    let first = parts[0];
+    let last = parts[parts.len() - 1];
+
+    if let Some(after_first) = rest.strip_prefix(first) {
+        rest = after_first;
+    } else {
+        return false;
+    }
+
+    if let Some(before_last) = rest.strip_suffix(last) {
+        rest = before_last;
+    } else {
+        return false;
+    }
+
+    for part in &parts[1..parts.len() - 1] {
+        if part.is_empty() {
+            continue;
+        }
+        let Some(pos) = rest.find(part) else {
+            return false;
+        };
+        rest = &rest[pos + part.len()..];
+    }
+
+    true
 }
 
 fn strip_comment(line: &str) -> &str {
@@ -233,5 +328,62 @@ mod tests {
         assert!(cfg.repos.is_empty());
 
         fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn parses_ignore_pkg_ignore_group_and_cache_dir() {
+        let text = "\
+[options]
+IgnorePkg = linux linux-headers
+IgnorePkg = nvidia-*
+IgnoreGroup = base-devel
+IgnoreGroup = kde-* xorg
+CacheDir = /mnt/cache/pkg/ /var/cache/pacman/pkg/
+CacheDir = /opt/pkg-cache/
+
+[core]
+IgnorePkg = should-be-ignored-outside-options
+IgnoreGroup = also-ignored
+CacheDir = /nope/
+";
+        let cfg = PacmanConfig::parse(text);
+        assert_eq!(cfg.ignore_pkg, vec!["linux", "linux-headers", "nvidia-*"]);
+        assert_eq!(cfg.ignore_group, vec!["base-devel", "kde-*", "xorg"]);
+        assert_eq!(
+            cfg.cache_dirs,
+            vec![
+                PathBuf::from("/mnt/cache/pkg/"),
+                PathBuf::from("/var/cache/pacman/pkg/"),
+                PathBuf::from("/opt/pkg-cache/"),
+            ]
+        );
+        assert_eq!(cfg.cache_dir(), PathBuf::from("/mnt/cache/pkg/"));
+    }
+
+    #[test]
+    fn cache_dir_defaults_when_unset() {
+        let cfg = PacmanConfig::default();
+        assert!(cfg.cache_dirs.is_empty());
+        assert_eq!(cfg.cache_dir(), PathBuf::from(DEFAULT_CACHE_DIR));
+    }
+
+    #[test]
+    fn is_ignored_supports_exact_and_glob_matches() {
+        let cfg = PacmanConfig::parse(
+            "[options]\nIgnorePkg = linux nvidia-* *-git lib*foo\nIgnoreGroup = base-devel kde-*\n",
+        );
+
+        assert!(cfg.is_ignored("linux", &[]));
+        assert!(!cfg.is_ignored("linux-lts", &[]));
+        assert!(cfg.is_ignored("nvidia-utils", &[]));
+        assert!(cfg.is_ignored("nvidia-", &[]));
+        assert!(cfg.is_ignored("pacpad-git", &[]));
+        assert!(cfg.is_ignored("lib32-foo", &[]));
+        assert!(cfg.is_ignored("libfoo", &[]));
+        assert!(!cfg.is_ignored("libbar", &[]));
+
+        assert!(cfg.is_ignored("gcc", &["base-devel".to_string()]));
+        assert!(cfg.is_ignored("dolphin", &["other".to_string(), "kde-apps".to_string()]));
+        assert!(!cfg.is_ignored("ripgrep", &["utils".to_string()]));
     }
 }

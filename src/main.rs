@@ -1,10 +1,13 @@
 mod alpm;
 mod app;
 mod aur;
+mod bundles;
 mod cli;
 mod config;
 mod desktop;
+mod diagnostics;
 mod launcher;
+mod manifest;
 mod omarchy;
 mod term;
 mod time;

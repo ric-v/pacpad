@@ -219,6 +219,9 @@ fn title_for(modal: &Modal) -> &'static str {
         Action::ListFiles { .. } => "List Files",
         Action::OpenUrl { .. } => "Open URL",
         Action::SelfUpdate { .. } => "Upgrade pacpad",
+        Action::Downgrade { .. } => "Downgrade Package",
+        Action::CleanCache { .. } => "Clean Package Cache",
+        Action::Owns { .. } => "Find File Owner",
     }
 }
 

@@ -54,6 +54,15 @@ pub enum Action {
     RefreshUpdates,
     /// Updates tab: upgrade pacpad itself to the latest GitHub release.
     RequestSelfUpdate,
+    /// Updates tab: prune pacman's package cache via `paccache -rk`.
+    RequestCleanCache,
+    /// Global: open the latest Arch News headline in a browser.
+    RequestOpenNews,
+    /// System tab: switch between Doctor/Cache/Pacnew/Bundles/Tools.
+    SystemNextSection,
+    SystemPrevSection,
+    /// System tab: activate the selected row (downgrade/bundle/tool).
+    SystemActivate,
     /// These two skip the confirm modal (non-destructive) and go
     /// straight to `state.execute`.
     RequestListFiles,
@@ -161,6 +170,31 @@ pub fn apply(state: &mut AppState, action: Action) {
             }
         }
         Action::RequestSelfUpdate => request_self_update(state),
+        Action::RequestCleanCache => {
+            open_modal_for(
+                state,
+                txn::Action::CleanCache {
+                    keep: state.updates.cache_keep,
+                },
+            );
+        }
+        Action::RequestOpenNews => {
+            if let Some(item) = state.updates.news.first() {
+                let action = txn::Action::OpenUrl {
+                    url: item.link.clone(),
+                };
+                state.execute = Some(txn::plan_command(&action, None));
+            }
+        }
+        Action::SystemNextSection => {
+            state.system.section = state.system.section.next();
+            state.system.selected = 0;
+        }
+        Action::SystemPrevSection => {
+            state.system.section = state.system.section.prev();
+            state.system.selected = 0;
+        }
+        Action::SystemActivate => system_activate(state),
 
         Action::RequestListFiles => {
             if let Some(entry) = state.current_entry() {
@@ -443,7 +477,11 @@ fn open_modal_for(state: &mut AppState, action: txn::Action) {
     if action.packages().is_empty()
         && !matches!(
             action,
-            txn::Action::UpdateSystem | txn::Action::SelfUpdate { .. }
+            txn::Action::UpdateSystem
+                | txn::Action::SelfUpdate { .. }
+                | txn::Action::CleanCache { .. }
+                | txn::Action::Downgrade { .. }
+                | txn::Action::Owns { .. }
         )
     {
         return;
@@ -532,6 +570,66 @@ fn move_selection(state: &mut AppState, delta: i32) {
             let len = state.updates_len();
             state.updates.selected = clamp_move(state.updates.selected, delta, len);
         }
+        Tab::System => {
+            let len = state.system.len();
+            state.system.selected = clamp_move(state.system.selected, delta, len);
+        }
+    }
+}
+
+fn system_activate(state: &mut AppState) {
+    use super::state::{SystemAction, SystemSection};
+    match state.system.section {
+        SystemSection::Cache => {
+            if let Some(pkg) = state.system.cached_packages.get(state.system.selected) {
+                let archive = pkg.path.display().to_string();
+                open_modal_for(state, txn::Action::Downgrade { archive });
+            }
+        }
+        SystemSection::Bundles => {
+            if let Some(bundle) = crate::bundles::all().get(state.system.selected) {
+                let packages: Vec<String> = bundle
+                    .packages
+                    .iter()
+                    .filter(|p| state.entries.iter().any(|e| e.name == **p && e.sync.is_some()))
+                    .map(|p| (*p).to_string())
+                    .collect();
+                if packages.is_empty() {
+                    state.set_last_result(format!("no packages from '{}' in sync repos", bundle.name));
+                } else {
+                    open_modal_for(state, txn::Action::Upgrade { packages });
+                }
+            }
+        }
+        SystemSection::Tools => match state.system.selected {
+            0 => state.system.pending_action = Some(SystemAction::ExportManifest),
+            1 => state.system.pending_action = Some(SystemAction::InitConfig),
+            2 => open_modal_for(
+                state,
+                txn::Action::CleanCache {
+                    keep: state.updates.cache_keep,
+                },
+            ),
+            _ => {}
+        },
+        SystemSection::Doctor => {
+            state.system.pending_action = Some(SystemAction::RefreshChecks);
+        }
+        SystemSection::Pacnew => {
+            if let Some(f) = state.system.pacnew_files.get(state.system.selected) {
+                state.execute = Some(txn::PlannedCommand {
+                    program: "diff".to_string(),
+                    args: vec![
+                        "-u".to_string(),
+                        f.original.display().to_string(),
+                        f.path.display().to_string(),
+                    ],
+                    display: format!("diff -u {} {}", f.original.display(), f.path.display()),
+                });
+            } else {
+                state.set_last_result("no .pacnew/.pacsave files to diff".to_string());
+            }
+        }
     }
 }
 
@@ -556,7 +654,7 @@ fn toggle_select_current(state: &mut AppState) {
         Tab::Installed => &mut state.installed.checked,
         Tab::Search => &mut state.search.checked,
         Tab::Updates => &mut state.updates.checked,
-        Tab::Apps => return,
+        Tab::Apps | Tab::System => return,
     };
     if !set.remove(&name) {
         set.insert(name);
@@ -594,7 +692,9 @@ pub(crate) mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
         let locals = read_local_db(&root.join("local")).unwrap();
         let syncs = read_sync_db(&root.join("sync/extra.db"), "extra").unwrap();
-        AppState::new(PackageIndex::build(locals, syncs), None)
+        let mut s = AppState::new(PackageIndex::build(locals, syncs), None);
+        s.tab = Tab::Installed;
+        s
     }
 
     #[test]
@@ -677,14 +777,64 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn clean_cache_and_downgrade_open_confirm_modal() {
+        let mut s = state();
+        s.tab = Tab::Updates;
+        apply(&mut s, Action::RequestCleanCache);
+        let modal = s.modal.as_ref().expect("CleanCache must open modal");
+        assert!(matches!(modal.action, txn::Action::CleanCache { .. }));
+        assert_eq!(modal.command.program, "sudo");
+        assert!(modal.command.display.contains("paccache"));
+
+        s.modal = None;
+        s.tab = Tab::System;
+        s.system.section = super::super::state::SystemSection::Cache;
+        s.system.cached_packages.push(crate::alpm::cache::CachedPackage {
+            path: std::path::PathBuf::from("/var/cache/pacman/pkg/fd-10.0.0-1-x86_64.pkg.tar.zst"),
+            name: "fd".to_string(),
+            version: "10.0.0-1".to_string(),
+            arch: "x86_64".to_string(),
+            size: 1024,
+        });
+        apply(&mut s, Action::SystemActivate);
+        let modal = s.modal.as_ref().expect("Downgrade must open modal");
+        assert!(matches!(modal.action, txn::Action::Downgrade { .. }));
+        assert!(modal.command.display.contains("pacman -U"));
+    }
+
+    #[test]
+    fn system_tools_activate_all_three_rows() {
+        use super::super::state::{SystemAction, SystemSection};
+        let mut s = state();
+        s.tab = Tab::System;
+        s.system.section = SystemSection::Tools;
+
+        s.system.selected = 0;
+        apply(&mut s, Action::SystemActivate);
+        assert_eq!(s.system.pending_action, Some(SystemAction::ExportManifest));
+
+        s.system.pending_action = None;
+        s.system.selected = 1;
+        apply(&mut s, Action::SystemActivate);
+        assert_eq!(s.system.pending_action, Some(SystemAction::InitConfig));
+
+        s.system.selected = 2;
+        apply(&mut s, Action::SystemActivate);
+        assert!(matches!(
+            s.modal.as_ref().map(|m| &m.action),
+            Some(txn::Action::CleanCache { .. })
+        ));
+    }
+
+    #[test]
     fn goto_tab_and_next_prev() {
         let mut s = state();
-        apply(&mut s, Action::GoToTab(Tab::Updates));
-        assert_eq!(s.tab, Tab::Updates);
+        apply(&mut s, Action::GoToTab(Tab::System));
+        assert_eq!(s.tab, Tab::System);
         apply(&mut s, Action::NextTab);
         assert_eq!(s.tab, Tab::Installed);
         apply(&mut s, Action::PrevTab);
-        assert_eq!(s.tab, Tab::Updates);
+        assert_eq!(s.tab, Tab::System);
     }
 
     // -- Phase 3: request/confirm/execute --------------------------
@@ -850,6 +1000,7 @@ pub(crate) mod tests {
         let locals = read_local_db(&root.join("local")).unwrap();
         let syncs = read_sync_db(&root.join("sync/extra.db"), "extra").unwrap();
         let mut s = AppState::new(PackageIndex::build(locals, syncs), Some("yay".to_string()));
+        s.tab = Tab::Installed;
         select_by_name(&mut s, "htop");
 
         apply(&mut s, Action::RequestInstall);
